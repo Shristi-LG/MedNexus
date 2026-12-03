@@ -1,0 +1,47 @@
+# Services for the dev container only. The project's own docker-compose.yml (Milestone 1)
+# is separate and is what reviewers run with `docker compose up`.
+services:
+  app:
+    image: mcr.microsoft.com/devcontainers/python:3.12-bookworm
+    command: sleep infinity
+    volumes:
+      - ../..:/workspaces:cached
+    environment:
+      FLASK_ENV: development
+      DATABASE_URL: postgresql+psycopg://mednexus:mednexus@db:5432/mednexus
+      TEST_DATABASE_URL: postgresql+psycopg://mednexus:mednexus@db:5432/mednexus_test
+      REDIS_URL: redis://redis:6379/0
+      MAIL_SERVER: mailpit
+      MAIL_PORT: "1025"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      # Superuser for admin tasks; the app connects as the non-superuser "mednexus" role
+      # (created in initdb/), so append-only grants on audit_logs can be tested for real.
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit
+    restart: unless-stopped
+
+volumes:
+  pgdata:

@@ -1,0 +1,40 @@
+{
+  // Dev environment for GitHub Codespaces (or VS Code "Reopen in Container").
+  // The "app" container is where you code; Postgres, Redis and Mailpit run beside it.
+  "name": "MedNexus",
+  "dockerComposeFile": "docker-compose.yml",
+  "service": "app",
+  "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
+  "shutdownAction": "stopCompose",
+
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "22" },
+    // Lets you build and run the project's own docker-compose.yml inside the codespace.
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {},
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+
+  "forwardPorts": [8000, 5173, "mailpit:8025"],
+  "portsAttributes": {
+    "8000": { "label": "API" },
+    "5173": { "label": "Frontend (Vite)" },
+    "mailpit:8025": { "label": "Mailpit inbox" }
+  },
+
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "charliermarsh.ruff",
+        "Vue.volar",
+        "dbaeumer.vscode-eslint",
+        "anthropic.claude-code"
+      ],
+      "settings": {
+        "python.defaultInterpreterPath": "/usr/local/bin/python"
+      }
+    }
+  }
+}

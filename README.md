@@ -3,10 +3,10 @@
 Hospital management system for admins, doctors and patients: a Flask REST API backed by
 PostgreSQL, with a Vue 3 single-page frontend.
 
-> v2 rebuild in progress. Milestone 1 (foundations) moves the backend to an app factory
-> with blueprints and a service layer, PostgreSQL with Alembic migrations, and Docker
-> Compose. The API still serves the v1 paths under `/api` so the current frontend keeps
-> working; `/api/v1` arrives in Milestone 3.
+> v2 rebuild in progress. Done: Milestone 1 (app factory, service layer, PostgreSQL with
+> Alembic, Docker Compose) and Milestone 2 (record-level access control, audit logging,
+> refresh tokens, soft delete). The API still serves the v1 paths under `/api` so the
+> current frontend keeps working; `/api/v1` arrives in Milestone 3.
 
 ## Run with Docker
 
@@ -76,6 +76,35 @@ backend/
 
 Errors always have the shape
 `{"error": {"code": "slot_taken", "message": "...", "details": {}}}`.
+
+## Access control and audit logging
+
+Every request passes three gates: a valid token whose user is still active and not
+blacklisted (checked on every request, so disabling an account takes effect immediately),
+a role check (`@roles_required`), and a record-level policy in `app/policies/` called from
+the service layer:
+
+| Policy | Allows |
+| --- | --- |
+| `can_view_patient` | the patient, or a doctor with a non-cancelled appointment with them |
+| `can_edit_appointment` | the appointment's doctor, while it is still booked |
+| `can_cancel` | the appointment's patient, while booked and at least 2 hours before it starts |
+
+Admins run the hospital but never read clinical notes: they see counts and schedules,
+not diagnoses.
+
+Clinical reads and writes (`history.view`, `history.export`, `record.update`,
+`appointment.complete`/`cancel`), user management and failed logins are written to
+`audit_logs` with the request id, IP and user agent. Entries are added in the same
+transaction as the action, and denied attempts are recorded too. Only field names are
+logged, never clinical text. The table is append-only in the database: the app role has
+no `UPDATE`/`DELETE`/`TRUNCATE` grant, and a trigger rejects them for every role. Admins
+search it at `GET /api/admin/audit-logs` and on the admin dashboard.
+
+Access tokens last 15 minutes. Refresh tokens last 7 days, are rotated on every use
+(`POST /api/auth/refresh`), and are revoked on logout. Reusing a rotated token revokes
+all of that user's sessions. Login is rate-limited to 5 attempts per minute per IP and
+email. Deleting a user deactivates them; their appointments and records are kept.
 
 ## Configuration
 

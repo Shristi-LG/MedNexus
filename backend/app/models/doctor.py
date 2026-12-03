@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import ExcludeConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.extensions import db
@@ -17,6 +18,7 @@ class DoctorProfile(TimestampMixin, db.Model):
     __tablename__ = "doctor_profiles"
     __table_args__ = (
         sa.CheckConstraint("experience_years >= 0", name="experience_years_non_negative"),
+        sa.CheckConstraint("slot_minutes BETWEEN 5 AND 240", name="slot_minutes_range"),
     )
 
     user_id: Mapped[int] = mapped_column(sa.BigInteger, sa.ForeignKey("users.id"), primary_key=True)
@@ -27,6 +29,9 @@ class DoctorProfile(TimestampMixin, db.Model):
     experience_years: Mapped[int | None] = mapped_column(sa.SmallInteger)
     education: Mapped[str | None] = mapped_column(sa.Text)
     bio: Mapped[str | None] = mapped_column(sa.Text)
+    slot_minutes: Mapped[int] = mapped_column(
+        sa.SmallInteger, nullable=False, default=30, server_default="30"
+    )
 
     user: Mapped["User"] = relationship(back_populates="doctor_profile")
     department: Mapped["Department"] = relationship(back_populates="doctors")
@@ -36,7 +41,16 @@ class DoctorProfile(TimestampMixin, db.Model):
 
 class AvailabilityBlock(TimestampMixin, db.Model):
     __tablename__ = "availability_blocks"
-    __table_args__ = (sa.CheckConstraint("ends_at > starts_at", name="ends_after_start"),)
+    __table_args__ = (
+        sa.CheckConstraint("ends_at > starts_at", name="ends_after_start"),
+        # A doctor's availability blocks can never overlap (needs btree_gist).
+        ExcludeConstraint(
+            ("doctor_id", "="),
+            (sa.func.tstzrange(sa.column("starts_at"), sa.column("ends_at")), "&&"),
+            using="gist",
+            name="ex_availability_blocks_no_overlap",
+        ),
+    )
 
     id: Mapped[int] = id_column()
     doctor_id: Mapped[int] = mapped_column(

@@ -11,13 +11,14 @@ def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
-def pg_enum(enum_cls: type[enum.Enum], name: str) -> sa.Enum:
+def pg_enum(enum_cls: type[enum.Enum], name: str, *, create_type: bool = True) -> sa.Enum:
     """A PostgreSQL ENUM that stores the members' lowercase values, not their names."""
     return sa.Enum(
         enum_cls,
         name=name,
         values_callable=lambda members: [m.value for m in members],
         validate_strings=True,
+        create_type=create_type,
     )
 
 

@@ -67,7 +67,8 @@ def test_full_visit_flow(client):
     export = client.get(f"/api/patients/{patient.id}/export-history", headers=auth(doctor))
     assert export.status_code == 200
     rows = list(csv.reader(io.StringIO(export.get_data(as_text=True))))
-    assert rows[1][4].startswith("'=")  # formula neutralised
+    diagnosis = rows[1][rows[0].index("Diagnosis")]
+    assert diagnosis.startswith("'=")  # formula neutralised
 
 
 def test_offset_datetimes_are_converted_to_utc(client):

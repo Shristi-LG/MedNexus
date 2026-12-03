@@ -2,9 +2,11 @@
 
 from itertools import count
 
+from flask_jwt_extended import create_access_token
+
 from app.extensions import db
 from app.models import Department, DoctorProfile, PatientProfile, Role, User
-from app.security import hash_password, issue_access_token
+from app.security import hash_password
 
 PASSWORD = "Password-123"
 _seq = count(1)
@@ -36,5 +38,29 @@ def make_user(role: Role | str = Role.PATIENT, **kwargs) -> User:
     return user
 
 
+def token(user: User) -> str:
+    return create_access_token(identity=str(user.id), additional_claims={"role": user.role.value})
+
+
 def auth(user: User) -> dict:
-    return {"Authorization": f"Bearer {issue_access_token(user)}"}
+    return {"Authorization": f"Bearer {token(user)}"}
+
+
+def make_appointment(patient: User, doctor: User, starts_at=None, **kwargs):
+    from datetime import timedelta
+
+    from app.models import Appointment, utcnow
+
+    starts_at = starts_at or (utcnow() + timedelta(days=1)).replace(
+        minute=0, second=0, microsecond=0
+    )
+    appt = Appointment(
+        patient_id=patient.id,
+        doctor_id=doctor.id,
+        starts_at=starts_at,
+        ends_at=starts_at + timedelta(hours=1),
+        **kwargs,
+    )
+    db.session.add(appt)
+    db.session.commit()
+    return appt

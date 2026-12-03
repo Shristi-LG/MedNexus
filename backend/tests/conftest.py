@@ -8,7 +8,7 @@ from flask_migrate import upgrade
 from sqlalchemy import text
 
 from app import create_app
-from app.extensions import db
+from app.extensions import db, limiter
 
 MIGRATIONS = str(Path(__file__).resolve().parents[1] / "migrations")
 
@@ -40,6 +40,7 @@ def _rollback(app):
         engines[None] = connection
         db.session.remove()
         db.session.configure(join_transaction_mode="create_savepoint")
+        limiter.reset()
         try:
             yield
         finally:

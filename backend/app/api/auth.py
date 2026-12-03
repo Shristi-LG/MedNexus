@@ -1,13 +1,22 @@
-from flask import Blueprint, current_app, jsonify, request
+from flask import current_app, request
 from flask_jwt_extended import current_user, get_jwt, jwt_required
+from flask_smorest import Blueprint
 
-from app.api import json_body
+from app.api import API_PREFIX, PUBLIC
 from app.extensions import limiter
-from app.schemas import v1
+from app.schemas import MessageSchema
+from app.schemas.auth import (
+    AuthResponseSchema,
+    LoginSchema,
+    LogoutSchema,
+    SignupSchema,
+    TokenPairSchema,
+)
+from app.schemas.users import MeSchema
 from app.services import auth as auth_service
 from app.services import tokens
 
-bp = Blueprint("auth", __name__)
+bp = Blueprint("auth", __name__, url_prefix=f"{API_PREFIX}/auth", description="Sign-in and tokens")
 
 
 def _ip_and_email() -> str:
@@ -17,59 +26,50 @@ def _ip_and_email() -> str:
     return f"{request.remote_addr}|{email}"
 
 
-def _login_limit() -> str:
-    return current_app.config["LOGIN_RATE_LIMIT"]
-
-
-def _token_body(message: str, user, pair: dict) -> dict:
-    return {
-        "message": message,
-        "token": pair["access_token"],  # v1 name, kept until the Vue client moves to v2
-        **pair,
-        "user": v1.user(user),
-    }
-
-
 @bp.post("/signup")
-@bp.post("/auth/signup")
-def signup():
-    data = json_body()
-    user, pair = auth_service.signup_patient(
-        data.get("firstName") or data.get("name"), data.get("email"), data.get("password")
-    )
-    return jsonify(_token_body("User registered", user, pair)), 201
+@bp.doc(security=PUBLIC)
+@bp.arguments(SignupSchema)
+@bp.response(201, AuthResponseSchema)
+def signup(data):
+    """Register a patient account and sign in."""
+    user, pair = auth_service.signup_patient(data)
+    return {**pair, "user": user}
 
 
 @bp.post("/login")
-@bp.post("/auth/login")
-@limiter.limit(_login_limit, key_func=_ip_and_email)
+@bp.doc(security=PUBLIC)
+@limiter.limit(lambda: current_app.config["LOGIN_RATE_LIMIT"], key_func=_ip_and_email)
 @limiter.limit(lambda: current_app.config["LOGIN_IP_RATE_LIMIT"])
-def login():
-    data = json_body()
-    user, pair = auth_service.authenticate(
-        data.get("email"), data.get("password"), data.get("role")
-    )
-    return jsonify(_token_body("Logged in", user, pair))
+@bp.arguments(LoginSchema)
+@bp.response(200, AuthResponseSchema)
+def login(data):
+    """Sign in. Limited per IP and email, and per IP."""
+    user, pair = auth_service.authenticate(data["email"], data["password"], data.get("role"))
+    return {**pair, "user": user}
 
 
-@bp.post("/auth/refresh")
+@bp.post("/refresh")
+@bp.doc(description="Send the refresh token as the Bearer token. It is rotated on every use.")
 @jwt_required(refresh=True)
+@bp.response(200, TokenPairSchema)
 def refresh():
-    pair = tokens.rotate(current_user, get_jwt())
-    return jsonify({"token": pair["access_token"], **pair})
+    """Exchange a refresh token for a new token pair."""
+    return tokens.rotate(current_user, get_jwt())
 
 
-@bp.post("/auth/logout")
+@bp.post("/logout")
 @jwt_required()
-def logout():
-    tokens.logout(current_user, json_body().get("refresh_token"))
-    return jsonify({"message": "Logged out"})
+@bp.arguments(LogoutSchema)
+@bp.response(200, MessageSchema)
+def logout(data):
+    """Revoke the given refresh token, or every session if none is sent."""
+    tokens.logout(current_user, data.get("refresh_token"))
+    return {"message": "Logged out."}
 
 
-@bp.get("/auth/me")
+@bp.get("/me")
 @jwt_required()
+@bp.response(200, MeSchema)
 def me():
-    body = v1.user(current_user)
-    if current_user.doctor_profile is not None:
-        body["doctor"] = v1.doctor(current_user.doctor_profile)
-    return jsonify(body)
+    """The signed-in user, with their patient or doctor profile."""
+    return current_user

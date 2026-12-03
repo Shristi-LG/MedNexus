@@ -1,61 +1,78 @@
-import io
-import re
+import uuid
 
-from flask import Blueprint, jsonify, request, send_file
-from flask_jwt_extended import current_user, jwt_required
+from flask import Response
+from flask_jwt_extended import current_user
+from flask_smorest import Blueprint
 
-from app.api import json_body
-from app.schemas import v1
+from app.api import API_PREFIX
+from app.schemas.clinical import (
+    ExportJobSchema,
+    ExportRequestSchema,
+    HistoryPage,
+    HistoryQuerySchema,
+)
+from app.schemas.users import PatientSchema, PatientUpdateSchema
 from app.security import roles_required
-from app.services import appointments, directory, history, users
+from app.services import exports, history, users
 
-bp = Blueprint("patients", __name__)
-
-
-def _csv_download(content: bytes, filename: str):
-    return send_file(
-        io.BytesIO(content), mimetype="text/csv", as_attachment=True, download_name=filename
-    )
+bp = Blueprint(
+    "patients", __name__, url_prefix=API_PREFIX, description="Patient profile, history and exports"
+)
 
 
-@bp.get("/patient/dashboard")
+@bp.get("/patients/me")
 @roles_required("patient")
-def dashboard():
-    upcoming, completed_count = appointments.patient_dashboard(current_user)
-    return jsonify(
-        {
-            "departments": [v1.department(d) for d in directory.list_departments()],
-            "upcomingAppointments": [v1.appointment(a) for a in upcoming],
-            "historyCount": completed_count,
-        }
-    )
+@bp.response(200, PatientSchema)
+def get_me():
+    return current_user
 
 
-@bp.put("/patient/profile")
+@bp.patch("/patients/me")
 @roles_required("patient")
-def update_profile():
-    user = users.update_patient_profile(current_user, json_body())
-    return jsonify({"message": "Profile updated successfully", "user": v1.user(user)})
-
-
-@bp.post("/patient/export-history")
-@roles_required("patient")
-def export_own_history():
-    content = history.export_history(
-        current_user, current_user.id, json_body().get("treatment_filter")
-    )
-    safe_name = re.sub(r"[^A-Za-z0-9_-]+", "_", current_user.full_name).strip("_") or "patient"
-    return _csv_download(content, f"{safe_name}_treatment_history.csv")
+@bp.arguments(PatientUpdateSchema)
+@bp.response(200, PatientSchema)
+def update_me(data):
+    return users.update_patient(current_user, data)
 
 
 @bp.get("/patients/<int:patient_id>/history")
-@jwt_required()
-def patient_history(patient_id: int):
-    return jsonify([v1.appointment(a) for a in history.patient_history(current_user, patient_id)])
+@roles_required("patient", "doctor")
+@bp.arguments(HistoryQuerySchema, location="query")
+@bp.response(200, HistoryPage)
+def patient_history(query, patient_id: int):
+    """Completed visits with their records. Every read is audited."""
+    return history.patient_history(
+        current_user, patient_id, query.get("visit_type"), query["page"], query["per_page"]
+    )
 
 
-@bp.get("/patients/<int:patient_id>/export-history")
-@roles_required("doctor", "patient")
-def export_patient_history(patient_id: int):
-    content = history.export_history(current_user, patient_id, request.args.get("visit_type"))
-    return _csv_download(content, f"patient_{patient_id}_treatment_history.csv")
+@bp.post("/patients/<int:patient_id>/history/export")
+@roles_required("patient", "doctor")
+@bp.arguments(ExportRequestSchema)
+@bp.response(202, ExportJobSchema)
+def request_export(data, patient_id: int):
+    """Start a CSV export of the history. Poll the job, then download it."""
+    return exports.request_export(current_user, patient_id, data.get("visit_type"))
+
+
+@bp.get("/exports/<uuid:job_id>")
+@roles_required("patient", "doctor")
+@bp.response(200, ExportJobSchema)
+def export_status(job_id: uuid.UUID):
+    return exports.get_job(current_user, job_id)
+
+
+@bp.get("/exports/<uuid:job_id>/download")
+@roles_required("patient", "doctor")
+@bp.doc(responses={"200": {"description": "CSV file", "content": {"text/csv": {}}}})
+def export_download(job_id: uuid.UUID):
+    """Download a finished export (available for 24 hours)."""
+    content, filename = exports.download(current_user, job_id)
+    return Response(
+        content,
+        mimetype="text/csv",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )

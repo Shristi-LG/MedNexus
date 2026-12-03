@@ -1,26 +1,20 @@
-"""HTTP layer. Views validate input, call one service function and serialise the result;
-they never query the database or decide access themselves.
-
-Paths keep their v1 form under /api until Milestone 3 moves them to /api/v1.
+"""HTTP layer under /api/v1. Views validate input with Marshmallow schemas, call one
+service function and serialise the result; they never query the database or decide
+access themselves. Auth decorators sit above the schema decorators so a request without
+a token gets 401 before its body is validated.
 """
 
-from flask import Flask, request
+from flask import Flask
 
-from app.errors import BadRequest
+from app.extensions import api
 
-
-def json_body() -> dict:
-    data = request.get_json(silent=True)
-    if data is None:
-        return {}
-    if not isinstance(data, dict):
-        raise BadRequest("Request body must be a JSON object.")
-    return data
+API_PREFIX = "/api/v1"
+PUBLIC = [{}]  # OpenAPI: no auth needed
 
 
 def register_blueprints(app: Flask) -> None:
     from app.api import admin, appointments, auth, directory, doctors, patients, system
 
     for module in (auth, directory, appointments, patients, doctors, admin):
-        app.register_blueprint(module.bp, url_prefix="/api")
+        api.register_blueprint(module.bp)
     app.register_blueprint(system.bp)

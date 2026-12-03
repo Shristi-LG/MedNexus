@@ -14,8 +14,8 @@ def index():
     return jsonify({"status": "ok", "message": "MedNexus API running"})
 
 
-@bp.get("/api/health")
 @bp.get("/api/v1/health")
+@bp.get("/api/health")
 def health():
     """Public liveness/readiness check for Docker and Cloud Run."""
     checks = {}

@@ -3,18 +3,27 @@
 Safe to run repeatedly; existing rows are left alone.
 
     python -m scripts.seed           # departments + first admin
-    python -m scripts.seed --demo    # also one demo doctor and one demo patient
+    python -m scripts.seed --demo    # also a demo doctor (with availability) and patient
     flask --app wsgi seed [--demo]   # same, via the Flask CLI
 """
 
 import argparse
 from collections.abc import Iterator
+from datetime import timedelta
 
 from flask import current_app
 from sqlalchemy import select
 
 from app.extensions import db
-from app.models import Department, DoctorProfile, PatientProfile, Role, User
+from app.models import (
+    AvailabilityBlock,
+    Department,
+    DoctorProfile,
+    PatientProfile,
+    Role,
+    User,
+    utcnow,
+)
 from app.security import hash_password
 
 DEPARTMENTS = {
@@ -34,6 +43,29 @@ DEMO_PATIENT = {"email": "patient@mednexus.local", "name": "Ravi Kumar"}
 
 def _user_exists(email: str) -> bool:
     return db.session.scalar(select(User.id).where(User.email == email)) is not None
+
+
+def _demo_availability() -> Iterator[str]:
+    """Give the demo doctor 09:00-13:00 UTC availability on the next 7 days (if missing)."""
+    db.session.flush()
+    doctor_id = db.session.scalar(select(User.id).where(User.email == DEMO_DOCTOR["email"]))
+    today = utcnow().replace(hour=9, minute=0, second=0, microsecond=0)
+    added = 0
+    for day in range(1, 8):
+        start = today + timedelta(days=day)
+        end = start + timedelta(hours=4)
+        overlaps = db.session.scalar(
+            select(AvailabilityBlock.id).where(
+                AvailabilityBlock.doctor_id == doctor_id,
+                AvailabilityBlock.starts_at < end,
+                AvailabilityBlock.ends_at > start,
+            )
+        )
+        if overlaps is None:
+            db.session.add(AvailabilityBlock(doctor_id=doctor_id, starts_at=start, ends_at=end))
+            added += 1
+    if added:
+        yield f"demo availability added: {added} days"
 
 
 def seed(demo: bool = False) -> Iterator[str]:
@@ -79,6 +111,7 @@ def seed(demo: bool = False) -> Iterator[str]:
                 )
             )
             yield f"demo doctor created: {DEMO_DOCTOR['email']}"
+        yield from _demo_availability()
         if not _user_exists(DEMO_PATIENT["email"]):
             db.session.add(
                 User(

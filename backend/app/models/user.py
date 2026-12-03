@@ -1,5 +1,5 @@
 import enum
-from datetime import date
+from datetime import date, datetime
 from typing import TYPE_CHECKING
 
 import sqlalchemy as sa
@@ -34,13 +34,23 @@ class User(TimestampMixin, db.Model):
     is_blacklisted: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, default=False, server_default=sa.false()
     )
+    # Soft delete: users are deactivated, never removed, so clinical records survive.
+    is_active: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, default=True, server_default=sa.true()
+    )
+    deactivated_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
 
+    # No delete cascades: rows that hold clinical data are never removed via the ORM.
     patient_profile: Mapped["PatientProfile | None"] = relationship(
-        back_populates="user", uselist=False, cascade="all, delete-orphan"
+        back_populates="user", uselist=False
     )
     doctor_profile: Mapped["DoctorProfile | None"] = relationship(
-        back_populates="user", uselist=False, cascade="all, delete-orphan"
+        back_populates="user", uselist=False
     )
+
+    @property
+    def can_sign_in(self) -> bool:
+        return self.is_active and not self.is_blacklisted
 
     def __repr__(self) -> str:
         return f"<User {self.id} {self.role.value}>"
@@ -62,6 +72,4 @@ class PatientProfile(TimestampMixin, db.Model):
     blood_group: Mapped[str | None] = mapped_column(sa.Text)
 
     user: Mapped[User] = relationship(back_populates="patient_profile")
-    appointments: Mapped[list["Appointment"]] = relationship(
-        back_populates="patient", cascade="all, delete-orphan"
-    )
+    appointments: Mapped[list["Appointment"]] = relationship(back_populates="patient")

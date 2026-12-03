@@ -30,12 +30,8 @@ class DoctorProfile(TimestampMixin, db.Model):
 
     user: Mapped["User"] = relationship(back_populates="doctor_profile")
     department: Mapped["Department"] = relationship(back_populates="doctors")
-    availability_blocks: Mapped[list["AvailabilityBlock"]] = relationship(
-        back_populates="doctor", cascade="all, delete-orphan"
-    )
-    appointments: Mapped[list["Appointment"]] = relationship(
-        back_populates="doctor", cascade="all, delete-orphan"
-    )
+    availability_blocks: Mapped[list["AvailabilityBlock"]] = relationship(back_populates="doctor")
+    appointments: Mapped[list["Appointment"]] = relationship(back_populates="doctor")
 
 
 class AvailabilityBlock(TimestampMixin, db.Model):

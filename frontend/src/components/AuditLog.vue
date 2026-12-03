@@ -49,7 +49,7 @@
         <table class="table table-hover align-middle small">
           <thead>
             <tr>
-              <th>When (UTC)</th>
+              <th>When</th>
               <th>Actor</th>
               <th>Action</th>
               <th>Resource</th>
@@ -64,7 +64,7 @@
               <td colspan="8" class="text-center text-muted">No audit entries match these filters.</td>
             </tr>
             <tr v-for="e in items" :key="e.id">
-              <td class="text-nowrap">{{ formatTime(e.occurred_at) }}</td>
+              <td class="text-nowrap">{{ formatDateTime(e.occurred_at) }}</td>
               <td>
                 <span v-if="e.actor_id">{{ e.actor_name || 'User' }} <span class="text-muted">#{{ e.actor_id }} · {{ e.actor_role }}</span></span>
                 <span v-else class="text-muted">anonymous</span>
@@ -99,17 +99,16 @@
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
+import { api, errorMessage } from '../api/client'
+import { formatDateTime } from '../utils/format'
 
-const emit = defineEmits(['logout'])
-
-const API = 'http://127.0.0.1:8000'
 const PER_PAGE = 20
 const ACTIONS = [
-  { value: 'history.view', label: 'History viewed' },
-  { value: 'history.export', label: 'History exported' },
-  { value: 'record.update', label: 'Record updated' },
+  { value: 'history.*', label: 'History viewed / exported' },
+  { value: 'record.*', label: 'Records read / written' },
   { value: 'appointment.*', label: 'Appointment changes' },
   { value: 'user.*', label: 'User management' },
+  { value: 'department.*', label: 'Departments' },
   { value: 'auth.*', label: 'Sign-in and access' },
 ]
 
@@ -123,37 +122,31 @@ const error = ref('')
 
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / PER_PAGE)))
 
-function buildQuery(targetPage) {
+function query(targetPage) {
   const f = filters.value
-  const params = new URLSearchParams({ page: targetPage, per_page: PER_PAGE })
-  if (f.actor_id) params.set('actor_id', f.actor_id)
-  if (f.patient_id) params.set('patient_id', f.patient_id)
-  if (f.action) params.set('action', f.action)
-  if (f.outcome) params.set('outcome', f.outcome)
-  // Date inputs are whole days in UTC.
-  if (f.from) params.set('from', `${f.from}T00:00:00Z`)
-  if (f.to) params.set('to', `${f.to}T23:59:59Z`)
-  return params.toString()
+  return {
+    page: targetPage,
+    per_page: PER_PAGE,
+    actor_id: f.actor_id,
+    patient_id: f.patient_id,
+    action: f.action,
+    outcome: f.outcome,
+    // Date inputs are whole days in local time.
+    from: f.from ? new Date(`${f.from}T00:00:00`).toISOString() : '',
+    to: f.to ? new Date(`${f.to}T23:59:59.999`).toISOString() : '',
+  }
 }
 
 async function search(targetPage = 1) {
   loading.value = true
   error.value = ''
   try {
-    const response = await fetch(`${API}/api/admin/audit-logs?${buildQuery(targetPage)}`, {
-      headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
-    })
-    if (response.status === 401) {
-      emit('logout')
-      return
-    }
-    const data = await response.json()
-    if (!response.ok) throw new Error((data.error && data.error.message) || 'Could not load the audit log')
+    const data = await api.get('/admin/audit-logs', query(targetPage))
     items.value = data.items
     total.value = data.total
     page.value = data.page
   } catch (e) {
-    error.value = e.message
+    if (e.status !== 401) error.value = errorMessage(e)
   } finally {
     loading.value = false
   }
@@ -168,15 +161,6 @@ function hasDetails(entry) {
   return entry.details && Object.keys(entry.details).length > 0
 }
 
-function formatTime(iso) {
-  if (!iso) return '—'
-  return new Intl.DateTimeFormat('en-IN', {
-    year: 'numeric', month: 'short', day: 'numeric',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-    timeZone: 'UTC',
-  }).format(new Date(iso))
-}
-
 onMounted(() => search(1))
 </script>
 
@@ -185,14 +169,5 @@ onMounted(() => search(1))
   font-size: 0.75rem;
   white-space: pre-wrap;
   word-break: break-word;
-}
-.btn-create {
-  background-color: #4f46e5;
-  color: #fff;
-  border: none;
-}
-.btn-create:hover {
-  background-color: #4338ca;
-  color: #fff;
 }
 </style>

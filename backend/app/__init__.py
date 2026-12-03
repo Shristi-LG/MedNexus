@@ -2,6 +2,7 @@
 
 from flask import Flask
 
+from app import extensions
 from app.config import get_config
 from app.errors import register_error_handlers
 from app.extensions import cors, db, jwt, limiter, migrate, redis_store
@@ -24,6 +25,8 @@ def create_app(config_name: str | None = None) -> Flask:
     )
     redis_store.init_app(app)
     limiter.init_app(app)
+    # (Not imported by name: importing the app.api package would shadow it here.)
+    extensions.api.init_app(app)
 
     from app import (
         models,  # noqa: F401  (register models with SQLAlchemy and Alembic)

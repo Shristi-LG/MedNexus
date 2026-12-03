@@ -54,6 +54,28 @@ class Config:
 
     BCRYPT_ROUNDS = 12
 
+    # OpenAPI docs (flask-smorest): Swagger UI at /api/docs, spec at /api/openapi.json.
+    API_TITLE = "MedNexus API"
+    API_VERSION = "v1"
+    OPENAPI_VERSION = "3.0.3"
+    OPENAPI_URL_PREFIX = "/api"
+    OPENAPI_JSON_PATH = "openapi.json"
+    OPENAPI_SWAGGER_UI_PATH = "/docs"
+    OPENAPI_SWAGGER_UI_URL = "https://cdn.jsdelivr.net/npm/swagger-ui-dist/"
+    API_SPEC_OPTIONS = {
+        "info": {
+            "description": "Hospital management API with record-level access control and "
+            "an append-only audit log. Authenticate with `POST /api/v1/auth/login` and send "
+            "the access token as a Bearer token."
+        },
+        "components": {
+            "securitySchemes": {
+                "bearerAuth": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"}
+            }
+        },
+        "security": [{"bearerAuth": []}],
+    }
+
     MAIL_SERVER = _env("MAIL_SERVER", "localhost")
     MAIL_PORT = int(_env("MAIL_PORT", "1025"))
     MAIL_DEFAULT_SENDER = _env("MAIL_DEFAULT_SENDER", "MedNexus <no-reply@mednexus.local>")

@@ -7,7 +7,9 @@ from flask_jwt_extended import JWTManager
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from flask_migrate import Migrate
+from flask_smorest import Api
 from flask_sqlalchemy import SQLAlchemy
+from marshmallow import Schema, fields
 from sqlalchemy import MetaData
 from sqlalchemy.orm import DeclarativeBase
 
@@ -46,3 +48,25 @@ jwt = JWTManager()
 cors = CORS()
 redis_store = Redis()
 limiter = Limiter(key_func=get_remote_address)
+
+
+class _ErrorBody(Schema):
+    code = fields.Str(required=True, metadata={"example": "slot_taken"})
+    message = fields.Str(required=True)
+    details = fields.Dict(required=True)
+
+
+class ErrorSchema(Schema):
+    error = fields.Nested(_ErrorBody, required=True)
+
+
+class MedNexusApi(Api):
+    """flask-smorest Api that documents our error envelope instead of its own."""
+
+    ERROR_SCHEMA = ErrorSchema
+
+    def _register_error_handlers(self):  # our handlers are registered in app.errors
+        pass
+
+
+api = MedNexusApi()

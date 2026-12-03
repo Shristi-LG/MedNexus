@@ -2,9 +2,6 @@
 
 Every error response has the shape
     {"error": {"code": "slot_taken", "message": "...", "details": {}}}
-
-Until the Vue client moves to the v2 endpoints (Milestone 3) the body also carries the
-message at the top level, because the v1 pages read `data.message`.
 """
 
 import logging
@@ -65,12 +62,38 @@ class ValidationFailed(APIError):
     message = "The request failed validation."
 
 
+class EmailTaken(Conflict):
+    code = "email_taken"
+    message = "This email is already registered."
+
+
+class SlotTaken(Conflict):
+    code = "slot_taken"
+    message = "This time slot is no longer available."
+
+
+class PatientBusy(Conflict):
+    code = "patient_busy"
+    message = "You already have an appointment at this time."
+
+
+class NameTaken(Conflict):
+    code = "name_taken"
+    message = "A department with this name already exists."
+
+
 def error_response(status: int, code: str, message: str, details=None):
-    body = {
-        "error": {"code": code, "message": message, "details": details or {}},
-        "message": message,  # v1 compatibility, removed in Milestone 3
-    }
-    return jsonify(body), status
+    return jsonify({"error": {"code": code, "message": message, "details": details or {}}}), status
+
+
+def _validation_details(err: HTTPException) -> dict:
+    """Flatten webargs messages ({"json": {"field": [...]}}) to {"field": [...]}."""
+    messages = (getattr(err, "data", None) or {}).get("messages") or {}
+    details = {}
+    for location_messages in messages.values():
+        if isinstance(location_messages, dict):
+            details.update(location_messages)
+    return details
 
 
 def register_error_handlers(app: Flask) -> None:
@@ -80,6 +103,10 @@ def register_error_handlers(app: Flask) -> None:
 
     @app.errorhandler(HTTPException)
     def handle_http_exception(err: HTTPException):
+        if err.code == 422:
+            return error_response(
+                422, "validation_failed", "The request failed validation.", _validation_details(err)
+            )
         code = (err.name or "error").lower().replace(" ", "_").replace("'", "")
         return error_response(err.code or 500, code, err.description or err.name)
 
@@ -99,12 +126,20 @@ def _register_jwt_handlers() -> None:
 
     @jwt.invalid_token_loader
     def invalid_token(reason: str):
-        return error_response(401, "invalid_token", "The access token is invalid.")
+        return error_response(401, "invalid_token", "The token is invalid.")
 
     @jwt.expired_token_loader
     def expired_token(header, payload):
-        return error_response(401, "token_expired", "The access token has expired.")
+        return error_response(401, "token_expired", "The token has expired.")
 
     @jwt.revoked_token_loader
     def revoked_token(header, payload):
-        return error_response(401, "token_revoked", "The access token has been revoked.")
+        return error_response(401, "token_revoked", "The token has been revoked.")
+
+    @jwt.needs_fresh_token_loader
+    def needs_fresh(header, payload):
+        return error_response(401, "fresh_token_required", "Please sign in again.")
+
+    @jwt.token_verification_failed_loader
+    def verification_failed(header, payload):
+        return error_response(401, "invalid_token", "The token is invalid.")

@@ -15,7 +15,6 @@ def index():
 
 
 @bp.get("/api/v1/health")
-@bp.get("/api/health")
 def health():
     """Public liveness/readiness check for Docker and Cloud Run."""
     checks = {}

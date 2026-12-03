@@ -9,7 +9,7 @@ def test_health_ok(client):
     res = client.get("/api/v1/health")
     assert res.status_code == 200
     assert res.json == {"status": "ok", "checks": {"database": "ok", "redis": "ok"}}
-    assert client.get("/api/health").status_code == 200
+    assert client.get("/api/health").status_code == 404  # v1 alias removed
 
 
 def test_health_reports_redis_outage(app, client, monkeypatch):
@@ -18,7 +18,7 @@ def test_health_reports_redis_outage(app, client, monkeypatch):
             raise ConnectionError("down")
 
     monkeypatch.setitem(app.extensions, "redis", DeadRedis())
-    res = client.get("/api/health")
+    res = client.get("/api/v1/health")
     assert res.status_code == 503
     assert res.json["status"] == "degraded"
     assert res.json["checks"]["redis"] == "unavailable"
@@ -32,7 +32,7 @@ def test_unknown_route_uses_error_envelope(client):
 
 
 def test_wrong_method_uses_error_envelope(client):
-    res = client.delete("/api/health")
+    res = client.delete("/api/v1/health")
     assert res.status_code == 405
     assert res.json["error"]["code"] == "method_not_allowed"
 

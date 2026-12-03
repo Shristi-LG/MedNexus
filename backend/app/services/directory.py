@@ -1,7 +1,10 @@
-from datetime import timedelta
+"""Departments, doctors and bookable slots: visible to any signed-in user."""
 
-from sqlalchemy import select
+from datetime import datetime, timedelta
 
+from sqlalchemy import func, select
+
+from app.errors import NotFound, ValidationFailed
 from app.extensions import db
 from app.models import (
     Appointment,
@@ -12,61 +15,98 @@ from app.models import (
     User,
     utcnow,
 )
-from app.services import get_or_404
+from app.services import get_or_404, to_utc
 
-SLOT_LENGTH = timedelta(hours=1)  # v1 behaviour; per-doctor slot length comes in Milestone 3
-
-
-def list_departments() -> list[Department]:
-    return list(db.session.scalars(select(Department).order_by(Department.name)))
+DEFAULT_SLOT_WINDOW = timedelta(days=14)
+MAX_SLOT_WINDOW = timedelta(days=31)
 
 
-def department_with_doctors(department_id: int) -> tuple[Department, list[DoctorProfile]]:
-    department = get_or_404(Department, department_id, "Department not found.")
-    doctors = db.session.scalars(
+def _active_doctors():
+    return (
         select(DoctorProfile)
         .join(DoctorProfile.user)
-        .where(
-            DoctorProfile.department_id == department.id,
-            User.is_active.is_(True),
-            User.is_blacklisted.is_(False),
-        )
-        .order_by(User.full_name)
+        .where(User.is_active.is_(True), User.is_blacklisted.is_(False))
     )
-    return department, list(doctors)
 
 
-def open_slots(doctor_id: int) -> list:
-    """Hourly slots inside the doctor's future availability blocks, minus booked ones."""
-    get_or_404(DoctorProfile, doctor_id, "Doctor not found.")
+def list_departments() -> list[dict]:
+    counts = dict(
+        db.session.execute(
+            _active_doctors()
+            .with_only_columns(DoctorProfile.department_id, func.count())
+            .group_by(DoctorProfile.department_id)
+        ).all()
+    )
+    departments = db.session.scalars(select(Department).order_by(Department.name))
+    return [
+        {
+            "id": d.id,
+            "name": d.name,
+            "description": d.description,
+            "doctor_count": counts.get(d.id, 0),
+        }
+        for d in departments
+    ]
+
+
+def department_doctors(department_id: int) -> list[DoctorProfile]:
+    get_or_404(Department, department_id, "Department not found.")
+    query = _active_doctors().where(DoctorProfile.department_id == department_id)
+    return list(db.session.scalars(query.order_by(User.full_name)))
+
+
+def get_doctor(doctor_id: int) -> DoctorProfile:
+    doctor = db.session.scalar(_active_doctors().where(DoctorProfile.user_id == doctor_id))
+    if doctor is None:
+        raise NotFound("Doctor not found.")
+    return doctor
+
+
+def busy_periods(doctor_id: int, start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
+    """The doctor's non-cancelled appointments that overlap [start, end)."""
+    rows = db.session.execute(
+        select(Appointment.starts_at, Appointment.ends_at).where(
+            Appointment.doctor_id == doctor_id,
+            Appointment.status != AppointmentStatus.CANCELLED,
+            Appointment.ends_at > start,
+            Appointment.starts_at < end,
+        )
+    )
+    return [tuple(r) for r in rows]
+
+
+def open_slots(doctor_id: int, from_: datetime | None, to: datetime | None) -> list[dict]:
+    """Availability blocks split into fixed-length slots, minus booked and past ones."""
+    doctor = get_doctor(doctor_id)
     now = utcnow()
-    blocks = list(
-        db.session.scalars(
-            select(AvailabilityBlock)
-            .where(AvailabilityBlock.doctor_id == doctor_id, AvailabilityBlock.ends_at > now)
-            .order_by(AvailabilityBlock.starts_at)
-        )
-    )
-    if not blocks:
+    start = max(to_utc(from_) or now, now)
+    end = to_utc(to) or start + DEFAULT_SLOT_WINDOW
+    if end <= start:
         return []
-
-    booked = set(
-        db.session.scalars(
-            select(Appointment.starts_at).where(
-                Appointment.doctor_id == doctor_id,
-                Appointment.status == AppointmentStatus.BOOKED,
-                Appointment.starts_at >= blocks[0].starts_at,
-                Appointment.starts_at < blocks[-1].ends_at,
-            )
+    if end - start > MAX_SLOT_WINDOW:
+        raise ValidationFailed(
+            "The date range can be at most 31 days.", details={"to": ["Range too long."]}
         )
-    )
 
-    next_hour = now.replace(minute=0, second=0, microsecond=0) + SLOT_LENGTH
+    length = timedelta(minutes=doctor.slot_minutes)
+    blocks = db.session.scalars(
+        select(AvailabilityBlock)
+        .where(
+            AvailabilityBlock.doctor_id == doctor_id,
+            AvailabilityBlock.ends_at > start,
+            AvailabilityBlock.starts_at < end,
+        )
+        .order_by(AvailabilityBlock.starts_at)
+    )
+    busy = busy_periods(doctor_id, start, end)
+
     slots = []
     for block in blocks:
-        current = block.starts_at if block.starts_at >= now else next_hour
-        while current < block.ends_at:
-            if current not in booked:
-                slots.append(current)
-            current += SLOT_LENGTH
+        slot_start = block.starts_at
+        while slot_start + length <= block.ends_at:
+            slot_end = slot_start + length
+            free = not any(b_start < slot_end and b_end > slot_start for b_start, b_end in busy)
+            if start <= slot_start < end and free:
+                slots.append({"starts_at": slot_start, "ends_at": slot_end})
+            slot_start = slot_end
     return slots

@@ -1,10 +1,10 @@
-"""Accounts and profiles: admin user management, doctor creation, self-service profiles."""
+"""Accounts and profiles: self-service profiles and admin user management."""
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from app.audit import audit
-from app.errors import BadRequest, Conflict, Forbidden, NotFound
+from app.errors import EmailTaken, Forbidden, ValidationFailed
 from app.extensions import db
 from app.models import (
     Appointment,
@@ -17,9 +17,12 @@ from app.models import (
     utcnow,
 )
 from app.security import hash_password
-from app.services import get_or_404
-from app.services.auth import email_taken, normalise_email, validate_password
+from app.services import get_or_404, like_pattern, paginate
+from app.services.auth import email_taken
 from app.services.tokens import revoke_all
+
+PATIENT_PROFILE_FIELDS = ("phone", "date_of_birth", "gender", "blood_group")
+DOCTOR_PROFILE_FIELDS = ("specialization", "experience_years", "education", "bio", "slot_minutes")
 
 
 def _commit_or_email_conflict() -> None:
@@ -27,7 +30,7 @@ def _commit_or_email_conflict() -> None:
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
-        raise Conflict("Email already in use.", code="email_taken") from None
+        raise EmailTaken() from None
 
 
 def _non_admin(user_id: int) -> User:
@@ -37,109 +40,129 @@ def _non_admin(user_id: int) -> User:
     return user
 
 
-def admin_overview() -> dict:
-    now = utcnow()
-    count = db.func.count
+def _department(department_id: int) -> Department:
+    department = db.session.get(Department, department_id)
+    if department is None:
+        raise ValidationFailed(
+            "Unknown department.", details={"department_id": ["Department not found."]}
+        )
+    return department
 
-    def scalar(query):
+
+# --- self-service profiles ---
+
+
+def update_patient(patient: User, data: dict) -> User:
+    if "full_name" in data:
+        patient.full_name = data["full_name"]
+    if patient.patient_profile is None:
+        patient.patient_profile = PatientProfile()
+    for field in PATIENT_PROFILE_FIELDS:
+        if field in data:
+            setattr(patient.patient_profile, field, data[field] or None)
+    db.session.commit()
+    return patient
+
+
+def update_doctor(doctor_user: User, data: dict) -> DoctorProfile:
+    doctor = doctor_user.doctor_profile
+    if "full_name" in data:
+        doctor_user.full_name = data["full_name"]
+    for field in DOCTOR_PROFILE_FIELDS:
+        if field in data:
+            setattr(doctor, field, data[field])
+    db.session.commit()
+    return doctor
+
+
+# --- admin ---
+
+
+def stats() -> dict:
+    def count(query) -> int:
         return db.session.scalar(query) or 0
 
-    upcoming = select(Appointment).where(
-        Appointment.starts_at > now, Appointment.status == AppointmentStatus.BOOKED
+    active = User.is_active.is_(True)
+    by_status = dict(
+        db.session.execute(
+            select(Appointment.status, func.count()).group_by(Appointment.status)
+        ).all()
     )
     return {
-        "stats": {
-            "patients": scalar(select(count()).where(User.role == Role.PATIENT)),
-            "doctors": scalar(select(count()).where(User.role == Role.DOCTOR)),
-            "totalAppointments": scalar(select(count()).select_from(Appointment)),
-            "upcoming": scalar(select(count()).select_from(upcoming.subquery())),
-        },
-        "doctors": list(
-            db.session.scalars(
-                select(DoctorProfile).join(DoctorProfile.user).order_by(User.full_name)
+        "patients": count(select(func.count()).where(User.role == Role.PATIENT, active)),
+        "doctors": count(select(func.count()).where(User.role == Role.DOCTOR, active)),
+        "departments": count(select(func.count()).select_from(Department)),
+        "appointments": {s.value: by_status.get(s, 0) for s in AppointmentStatus},
+        "upcoming": count(
+            select(func.count()).where(
+                Appointment.status == AppointmentStatus.BOOKED, Appointment.starts_at > utcnow()
             )
         ),
-        "patients": list(
-            db.session.scalars(
-                select(User).where(User.role == Role.PATIENT).order_by(User.full_name)
-            )
-        ),
-        "appointments": list(db.session.scalars(upcoming.order_by(Appointment.starts_at))),
-        "departments": list(db.session.scalars(select(Department).order_by(Department.name))),
     }
 
 
-def create_doctor(name, email, password, department_id) -> DoctorProfile:
-    email = normalise_email(email)
-    name = name.strip() if isinstance(name, str) else ""
-    if not all([name, email, password, department_id]):
-        raise BadRequest("Missing fields.")
-    validate_password(password)
-    if email_taken(email):
-        raise Conflict("Email already in use.", code="email_taken")
-    department = db.session.get(Department, department_id)
-    if department is None:
-        raise BadRequest("Invalid department.", code="invalid_department")
+def search_users(role=None, q=None, active=None, page=1, per_page=20) -> dict:
+    query = select(User)
+    if role is not None:
+        query = query.where(User.role == role)
+    if q:
+        pattern = like_pattern(q)
+        query = query.where(
+            or_(User.full_name.ilike(pattern, escape="\\"), User.email.ilike(pattern, escape="\\"))
+        )
+    if active is not None:
+        query = query.where(User.is_active.is_(active))
+    return paginate(query.order_by(User.created_at.desc(), User.id.desc()), page, per_page)
 
-    doctor = DoctorProfile(department=department)
+
+def create_doctor(data: dict) -> User:
+    if email_taken(data["email"]):
+        raise EmailTaken()
+    profile = DoctorProfile(
+        department=_department(data["department_id"]),
+        **{k: data.get(k) for k in ("specialization", "experience_years", "education")},
+    )
     user = User(
-        full_name=name,
-        email=email,
+        full_name=data["full_name"],
+        email=data["email"],
         role=Role.DOCTOR,
-        password_hash=hash_password(password),
-        doctor_profile=doctor,
+        password_hash=hash_password(data["password"]),
+        doctor_profile=profile,
     )
     db.session.add(user)
     try:
         db.session.flush()
     except IntegrityError:
         db.session.rollback()
-        raise Conflict("Email already in use.", code="email_taken") from None
+        raise EmailTaken() from None
     audit("user.create", "user", user.id, details={"role": "doctor"})
     db.session.commit()
-    return doctor
-
-
-def _set_blacklisted(user: User, value: bool) -> None:
-    if user.role == Role.ADMIN:
-        raise Forbidden("Cannot blacklist an admin.", code="admin_protected")
-    user.is_blacklisted = value
-    if value:
-        revoke_all(user.id)
-    audit("user.blacklist" if value else "user.unblacklist", "user", user.id)
+    return user
 
 
 def update_user(user_id: int, data: dict) -> User:
     user = get_or_404(User, user_id, "User not found.")
     changed: list[str] = []
 
-    name = str(data.get("name") or "").strip()
-    if name and name != user.full_name:
-        user.full_name = name
-        changed.append("name")
-    new_email = normalise_email(data.get("email"))
-    if new_email and new_email.lower() != user.email.lower():
-        if email_taken(new_email, exclude_user_id=user.id):
-            raise Conflict("Email already in use.", code="email_taken")
-        user.email = new_email
+    if "full_name" in data and data["full_name"] != user.full_name:
+        user.full_name = data["full_name"]
+        changed.append("full_name")
+    if "email" in data and data["email"].lower() != user.email.lower():
+        if email_taken(data["email"], exclude_user_id=user.id):
+            raise EmailTaken()
+        user.email = data["email"]
         changed.append("email")
-
-    if data.get("department_id") and user.role == Role.DOCTOR:
-        department = db.session.get(Department, data["department_id"])
-        if department is None:
-            raise NotFound("Department not found.")
-        if user.doctor_profile is None:
-            user.doctor_profile = DoctorProfile(department=department)
-            changed.append("department")
-        elif user.doctor_profile.department_id != department.id:
+    if "department_id" in data:
+        if user.role != Role.DOCTOR:
+            raise ValidationFailed(
+                "Only doctors belong to a department.",
+                details={"department_id": ["Not applicable to this user."]},
+            )
+        department = _department(data["department_id"])
+        if user.doctor_profile.department_id != department.id:
             user.doctor_profile.department = department
             changed.append("department")
-
-    if "is_blacklisted" in data and bool(data["is_blacklisted"]) != user.is_blacklisted:
-        _set_blacklisted(user, bool(data["is_blacklisted"]))
-
-    if data.get("password"):
-        validate_password(data["password"])
+    if "password" in data:
         user.password_hash = hash_password(data["password"])
         revoke_all(user.id)  # a password reset ends existing sessions
         changed.append("password")
@@ -150,10 +173,14 @@ def update_user(user_id: int, data: dict) -> User:
     return user
 
 
-def toggle_blacklist(user_id: int) -> User:
+def set_blacklisted(user_id: int, value: bool) -> User:
     user = _non_admin(user_id)
-    _set_blacklisted(user, not user.is_blacklisted)
-    db.session.commit()
+    if user.is_blacklisted != value:
+        user.is_blacklisted = value
+        if value:
+            revoke_all(user.id)
+        audit("user.blacklist" if value else "user.unblacklist", "user", user.id)
+        db.session.commit()
     return user
 
 
@@ -167,39 +194,3 @@ def deactivate_user(user_id: int) -> User:
         audit("user.deactivate", "user", user.id, details={"role": user.role.value})
         db.session.commit()
     return user
-
-
-def update_patient_profile(patient: User, data: dict) -> User:
-    if data.get("name"):
-        patient.full_name = str(data["name"]).strip()
-    if "phone" in data:
-        if patient.patient_profile is None:
-            patient.patient_profile = PatientProfile()
-        patient.patient_profile.phone = data.get("phone") or None
-    db.session.commit()
-    return patient
-
-
-def update_doctor_profile(doctor_user: User, data: dict) -> DoctorProfile:
-    doctor = doctor_user.doctor_profile
-    if doctor is None:
-        raise NotFound("Doctor profile not found.")
-    if "experience_years" in data and data["experience_years"] not in (None, ""):
-        try:
-            years = int(data["experience_years"])
-        except (TypeError, ValueError):
-            raise BadRequest("experience_years must be a whole number.") from None
-        if years < 0:
-            raise BadRequest("experience_years cannot be negative.")
-        doctor.experience_years = years
-    for field, column in (
-        ("bio", "bio"),
-        ("specialization_details", "specialization"),
-        ("education", "education"),
-    ):
-        if field in data:
-            setattr(doctor, column, data[field])
-    if data.get("name"):
-        doctor_user.full_name = str(data["name"]).strip()
-    db.session.commit()
-    return doctor

@@ -88,6 +88,7 @@
 import { ref } from 'vue'
 // Import the new component
 import ToastNotification from './ToastNotification.vue'
+import { errorMessage, request } from '../api/client'
 
 // --- ASSETS ---
 import logo from '../assets/Logo.png'
@@ -108,53 +109,32 @@ const selectedRole = ref('Patient')
 const toast = ref(null) 
 
 
-// --- UPDATED HANDLER ---
+const loading = ref(false)
+
 const handleLogin = async () => {
   toast.value = null
-
   if (!email.value || !password.value) {
     toast.value = { message: 'Please fill out all fields.', type: 'danger' }
-    return;
+    return
   }
-  
-  // *** REMOVED ADMIN CHECK ***
-  // The user can now select their role directly.
-  let roleToLogin = (selectedRole.value || 'Patient').toString().toLowerCase();
-
+  if (loading.value) return
+  loading.value = true
   try {
-    const response = await fetch('http://127.0.0.1:8000/api/login', {
+    const data = await request('/auth/login', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
+      auth: false,
+      body: {
+        email: email.value.trim(),
+        password: password.value,
+        role: selectedRole.value.toLowerCase(),
       },
-        body: JSON.stringify({
-          email: email.value,
-          password: password.value,
-          role: roleToLogin 
-        })
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.message || 'Login failed');
-    }
-
-    // Success!
-    console.log('Login successful:', data);
+    })
     toast.value = { message: 'Login successful! Redirecting...', type: 'success' }
-    
-    localStorage.setItem('token', data.token);
-    if (data.refresh_token) localStorage.setItem('refresh_token', data.refresh_token);
-
-    // Emit the full auth payload (tokens + user) so App.vue can route by role
-    setTimeout(() => {
-      emit('authenticated', { token: data.token, refresh_token: data.refresh_token, user: data.user });
-    }, 800);
-
+    setTimeout(() => emit('authenticated', data), 500)
   } catch (error) {
-    console.error('Error:', error);
-    toast.value = { message: error.message, type: 'danger' }
+    toast.value = { message: errorMessage(error), type: 'danger' }
+  } finally {
+    loading.value = false
   }
 }
 </script>

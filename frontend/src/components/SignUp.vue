@@ -27,8 +27,8 @@
 
           <form @submit.prevent="handleRegister">
             <div class="form-floating mb-3">
-              <input type="text" class="form-control" id="firstName" placeholder="First Name" v-model="firstName" required>
-              <label for="firstName">First Name</label>
+              <input type="text" class="form-control" id="fullName" placeholder="Full name" v-model="fullName" autocomplete="name" required>
+              <label for="fullName">Full name</label>
             </div>
 
             <div class="form-floating mb-3">
@@ -37,7 +37,7 @@
             </div>
 
             <div class="form-floating mb-4">
-              <input type="password" class="form-control" id="password" placeholder="Password" v-model="password" required>
+              <input type="password" class="form-control" id="password" placeholder="Password" minlength="8" v-model="password" required>
               <label for="password">Password</label>
             </div>
 
@@ -71,6 +71,7 @@
 import { ref } from 'vue'
 // Import the new component
 import ToastNotification from './ToastNotification.vue'
+import { errorMessage, request } from '../api/client'
 
 // --- RE-USED ASSETS ---
 import logo from '../assets/Logo.png'
@@ -80,10 +81,10 @@ import signupVec from '../assets/signup_vec.png'
 
 
 // --- EMITS ---
-const emit = defineEmits(['open-signin', 'back'])
+const emit = defineEmits(['open-signin', 'back', 'authenticated'])
 
 // --- FORM DATA ---
-const firstName = ref('')
+const fullName = ref('')
 const email = ref('')
 const password = ref('')
 // --- *** UPDATED: selectedRole ref is removed as it's patient-only *** ---
@@ -93,53 +94,33 @@ const password = ref('')
 const toast = ref(null) // Will be an object like { message: '...', type: '...' }
 
 
-// --- UPDATED HANDLER ---
+const loading = ref(false)
+
 const handleRegister = async () => {
-  // Clear any old toast
   toast.value = null
-
-  if (!firstName.value || !email.value || !password.value) {
-    // Set the toast object for an error
+  if (!fullName.value || !email.value || !password.value) {
     toast.value = { message: 'Please fill out all fields.', type: 'danger' }
-    return;
+    return
   }
-  
-  // --- *** UPDATED: All checks removed, role is hardcoded to 'Patient' *** ---
-
+  if (password.value.length < 8) {
+    toast.value = { message: 'Password must be at least 8 characters.', type: 'danger' }
+    return
+  }
+  if (loading.value) return
+  loading.value = true
   try {
-    const response = await fetch('http://127.0.0.1:8000/api/signup', {
+    // Sign-up creates a patient account and signs it in.
+    const data = await request('/auth/signup', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        firstName: firstName.value, 
-        email: email.value,
-        password: password.value,
-        role: 'Patient' // Hardcoded to 'Patient' as per project rules
-      })
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.message || 'Signup failed');
-    }
-
-    // Success!
-    console.log('Signup successful:', data);
-    // Set the toast object for success
-    toast.value = { message: 'Registration successful! Please sign in.', type: 'success' }
-    
-    // Still emit to change page after 2 seconds
-    setTimeout(() => {
-      emit('open-signin');
-    }, 2000);
-
+      auth: false,
+      body: { full_name: fullName.value.trim(), email: email.value.trim(), password: password.value },
+    })
+    toast.value = { message: 'Registration successful! Signing you in...', type: 'success' }
+    setTimeout(() => emit('authenticated', data), 800)
   } catch (error) {
-    console.error('Error:', error);
-    // Set the toast object for an error
-    toast.value = { message: error.message, type: 'danger' }
+    toast.value = { message: errorMessage(error), type: 'danger' }
+  } finally {
+    loading.value = false
   }
 }
 </script>

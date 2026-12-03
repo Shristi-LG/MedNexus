@@ -4,7 +4,7 @@ from flask import Flask
 
 from app.config import get_config
 from app.errors import register_error_handlers
-from app.extensions import cors, db, jwt, migrate, redis_store
+from app.extensions import cors, db, jwt, limiter, migrate, redis_store
 
 
 def create_app(config_name: str | None = None) -> Flask:
@@ -17,15 +17,22 @@ def create_app(config_name: str | None = None) -> Flask:
     db.init_app(app)
     migrate.init_app(app, db, compare_type=True, render_as_batch=False)
     jwt.init_app(app)
-    cors.init_app(app, resources={r"/api/*": {"origins": app.config["CORS_ORIGINS"]}})
+    cors.init_app(
+        app,
+        resources={r"/api/*": {"origins": app.config["CORS_ORIGINS"]}},
+        expose_headers=["X-Request-ID"],
+    )
     redis_store.init_app(app)
+    limiter.init_app(app)
 
     from app import (
         models,  # noqa: F401  (register models with SQLAlchemy and Alembic)
         security,  # noqa: F401  (JWT user loader)
     )
     from app.api import register_blueprints
+    from app.audit import init_request_context
 
+    init_request_context(app)
     register_blueprints(app)
     register_error_handlers(app)
     _register_cli(app)

@@ -36,6 +36,19 @@ class Config:
 
     JWT_SECRET_KEY = _env("JWT_SECRET_KEY", DEV_JWT_SECRET_KEY)
     JWT_ACCESS_TOKEN_EXPIRES = timedelta(minutes=15)
+    JWT_REFRESH_TOKEN_EXPIRES = timedelta(days=7)
+
+    # Patients may cancel up to this long before the appointment starts.
+    CANCELLATION_CUTOFF = timedelta(hours=int(_env("CANCELLATION_CUTOFF_HOURS", "2")))
+
+    # Flask-Limiter: login attempts are limited per IP and per IP+email.
+    RATELIMIT_STORAGE_URI = _env("RATELIMIT_STORAGE_URI") or _env(
+        "REDIS_URL", "redis://localhost:6379/0"
+    )
+    RATELIMIT_HEADERS_ENABLED = True
+    RATELIMIT_IN_MEMORY_FALLBACK_ENABLED = True  # keep limiting if Redis is down
+    LOGIN_RATE_LIMIT = "5 per minute"  # per IP + email
+    LOGIN_IP_RATE_LIMIT = "30 per minute"  # per IP, across emails
 
     CORS_ORIGINS = _csv(_env("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"))
 
@@ -67,6 +80,7 @@ class TestingConfig(Config):
         "postgresql+psycopg://mednexus:mednexus@localhost:5432/mednexus_test",
     )
     BCRYPT_ROUNDS = 4  # fast hashing in tests
+    RATELIMIT_STORAGE_URI = "memory://"  # reset before every test
 
 
 class ProductionConfig(Config):

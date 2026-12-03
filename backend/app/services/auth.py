@@ -1,10 +1,12 @@
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from app.audit import audit, record_and_commit
 from app.errors import BadRequest, Conflict, Forbidden, Unauthorized
 from app.extensions import db
-from app.models import PatientProfile, Role, User
+from app.models import AuditOutcome, PatientProfile, Role, User
 from app.security import hash_password, verify_password
+from app.services.tokens import issue_tokens
 
 MIN_PASSWORD_LENGTH = 8
 
@@ -28,7 +30,7 @@ def email_taken(email: str, exclude_user_id: int | None = None) -> bool:
     return db.session.scalar(query) is not None
 
 
-def signup_patient(full_name, email, password) -> User:
+def signup_patient(full_name, email, password) -> tuple[User, dict]:
     email = normalise_email(email)
     full_name = full_name.strip() if isinstance(full_name, str) else ""
     if not full_name or not email or not password:
@@ -46,14 +48,27 @@ def signup_patient(full_name, email, password) -> User:
     )
     db.session.add(user)
     try:
-        db.session.commit()
+        db.session.flush()
     except IntegrityError:
         db.session.rollback()
         raise Conflict("Email already registered.", code="email_taken") from None
-    return user
+    audit("user.create", "user", user.id, details={"role": "patient", "via": "signup"}, actor=user)
+    tokens = issue_tokens(user)
+    db.session.commit()
+    return user, tokens
 
 
-def authenticate(email, password, role) -> User:
+def _login_failed(reason: str, user: User | None) -> None:
+    record_and_commit(
+        "auth.login_failed",
+        "user",
+        user.id if user else None,
+        details={"reason": reason},
+        outcome=AuditOutcome.DENIED,
+    )
+
+
+def authenticate(email, password, role) -> tuple[User, dict]:
     email = normalise_email(email)
     role = role.strip().lower() if isinstance(role, str) else ""
     if not email or not password or not role:
@@ -61,9 +76,22 @@ def authenticate(email, password, role) -> User:
 
     user = db.session.scalar(select(User).where(User.email == email))
     password_ok = verify_password(password, user.password_hash if user else _DUMMY_HASH)
-    # Same message for unknown email, wrong password and wrong role.
+    # Same response for unknown email, wrong password and wrong role.
     if user is None or not password_ok or user.role.value != role:
+        reason = (
+            "unknown_email"
+            if user is None
+            else ("bad_password" if not password_ok else "wrong_role")
+        )
+        _login_failed(reason, user)
         raise Unauthorized("Invalid credentials.", code="invalid_credentials")
+    if not user.is_active:
+        _login_failed("deactivated", user)
+        raise Forbidden("This account has been deactivated.", code="account_disabled")
     if user.is_blacklisted:
+        _login_failed("blacklisted", user)
         raise Forbidden("This account has been suspended.", code="account_suspended")
-    return user
+
+    tokens = issue_tokens(user)
+    db.session.commit()
+    return user, tokens

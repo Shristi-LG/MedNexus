@@ -108,7 +108,3 @@ def _register_jwt_handlers() -> None:
     @jwt.revoked_token_loader
     def revoked_token(header, payload):
         return error_response(401, "token_revoked", "The access token has been revoked.")
-
-    @jwt.user_lookup_error_loader
-    def unknown_user(header, payload):
-        return error_response(401, "unauthorized", "Authentication is required.")

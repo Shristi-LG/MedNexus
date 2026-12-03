@@ -26,7 +26,11 @@ def department_with_doctors(department_id: int) -> tuple[Department, list[Doctor
     doctors = db.session.scalars(
         select(DoctorProfile)
         .join(DoctorProfile.user)
-        .where(DoctorProfile.department_id == department.id, User.is_blacklisted.is_(False))
+        .where(
+            DoctorProfile.department_id == department.id,
+            User.is_active.is_(True),
+            User.is_blacklisted.is_(False),
+        )
         .order_by(User.full_name)
     )
     return department, list(doctors)

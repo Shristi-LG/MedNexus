@@ -1,7 +1,7 @@
 import io
 import re
 
-from flask import Blueprint, jsonify, send_file
+from flask import Blueprint, jsonify, request, send_file
 from flask_jwt_extended import current_user, jwt_required
 
 from app.api import json_body
@@ -41,7 +41,9 @@ def update_profile():
 @bp.post("/patient/export-history")
 @roles_required("patient")
 def export_own_history():
-    content = history.export_own(current_user, json_body().get("treatment_filter"))
+    content = history.export_history(
+        current_user, current_user.id, json_body().get("treatment_filter")
+    )
     safe_name = re.sub(r"[^A-Za-z0-9_-]+", "_", current_user.full_name).strip("_") or "patient"
     return _csv_download(content, f"{safe_name}_treatment_history.csv")
 
@@ -53,7 +55,7 @@ def patient_history(patient_id: int):
 
 
 @bp.get("/patients/<int:patient_id>/export-history")
-@roles_required("admin", "doctor")
+@roles_required("doctor", "patient")
 def export_patient_history(patient_id: int):
-    content = history.export_for_staff(current_user, patient_id)
+    content = history.export_history(current_user, patient_id, request.args.get("visit_type"))
     return _csv_download(content, f"patient_{patient_id}_treatment_history.csv")

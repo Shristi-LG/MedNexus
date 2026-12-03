@@ -145,10 +145,11 @@ const handleLogin = async () => {
     toast.value = { message: 'Login successful! Redirecting...', type: 'success' }
     
     localStorage.setItem('token', data.token);
+    if (data.refresh_token) localStorage.setItem('refresh_token', data.refresh_token);
 
-    // Emit the full auth payload (token + user) so App.vue can route by role
+    // Emit the full auth payload (tokens + user) so App.vue can route by role
     setTimeout(() => {
-      emit('authenticated', { token: data.token, user: data.user });
+      emit('authenticated', { token: data.token, refresh_token: data.refresh_token, user: data.user });
     }, 800);
 
   } catch (error) {

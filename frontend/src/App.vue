@@ -24,9 +24,10 @@ const view = ref('landing')
 const user = ref(null)
 
 function onAuthenticated(payload) {
-  // payload: { token, user }
+  // payload: { token, refresh_token, user }
   if (!payload) return
   if (payload.token) localStorage.setItem('token', payload.token)
+  if (payload.refresh_token) localStorage.setItem('refresh_token', payload.refresh_token)
   user.value = payload.user || null
 
   // Route to dashboard based on role
@@ -36,8 +37,23 @@ function onAuthenticated(payload) {
   else view.value = 'patient-dashboard'
 }
 
-function onLogout() {
+async function onLogout() {
+  // Revoke the refresh token server-side; sign out locally even if that call fails.
+  const token = localStorage.getItem('token')
+  const refreshToken = localStorage.getItem('refresh_token')
+  if (token) {
+    try {
+      await fetch('http://127.0.0.1:8000/api/auth/logout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(refreshToken ? { refresh_token: refreshToken } : {})
+      })
+    } catch (e) {
+      console.warn('Logout request failed', e)
+    }
+  }
   localStorage.removeItem('token')
+  localStorage.removeItem('refresh_token')
   user.value = null
   view.value = 'landing'
 }

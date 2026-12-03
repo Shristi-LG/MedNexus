@@ -255,8 +255,7 @@
                       <!-- *** REMOVED "View" button cell *** -->
                       <td class="text-end">
                         <button class="btn btn-sm btn-edit me-1" @click="openHistoryModal(appt)">Update</button>
-                        <button class="btn btn-sm btn-create me-1" @click="markComplete(appt.id)">Mark as Complete</button>
-                        <button class="btn btn-sm btn-delete" @click="cancelAppointment(appt.id)">Cancel</button>
+                        <button class="btn btn-sm btn-create" @click="markComplete(appt.id)">Mark as Complete</button>
                       </td>
                     </tr>
                   </tbody>
@@ -594,20 +593,6 @@ async function markComplete(appointmentId) {
   if (confirm(`Mark appointment #${appointmentId} as complete?`)) {
     try {
       const data = await fetchApi(`/api/appointments/${appointmentId}/complete`, {
-        method: 'PUT',
-      });
-      toast.value = { message: data.message, type: 'success' };
-      getDashboardData(); // Refresh list
-    } catch (error) {
-      // Toast is already shown by fetchApi
-    }
-  }
-}
-
-async function cancelAppointment(appointmentId) {
-  if (confirm(`Are you sure you want to cancel appointment #${appointmentId}?`)) {
-    try {
-      const data = await fetchApi(`/api/appointments/${appointmentId}/cancel`, {
         method: 'PUT',
       });
       toast.value = { message: data.message, type: 'success' };

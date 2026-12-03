@@ -13,40 +13,6 @@
       </div>
     </div>
 
-    <!-- *** NEW: Patient History Modal *** -->
-    <div v-if="showHistoryModal" class="modal-overlay" @click.self="closeHistoryModal">
-      <div class="modal-content card shadow-lg" style="max-width: 600px;">
-        <div class="card-header d-flex justify-content-between align-items-center">
-          <h5 class="mb-0">Patient History for {{ historyPatientName }}</h5>
-          <button @click="closeHistoryModal" class="btn-close" aria-label="Close"></button>
-        </div>
-        <div class="card-body" style="max-height: 70vh; overflow-y: auto;">
-          <div v-if="patientHistory.length === 0" class="text-center text-muted">
-            No past treatment history found.
-          </div>
-          <div v-else>
-            <div v-for="record in patientHistory" :key="record.id" class="history-record card mb-3">
-              <div class="card-body">
-                <h6 class="card-title text-primary">{{ record.doctor_name }} ({{ record.department }})</h6>
-                <p class="card-subtitle mb-2 text-muted">{{ formatToIST(record.datetime) }}</p>
-                <hr>
-                <p class="mb-1"><strong>Diagnosis:</strong> {{ record.diagnosis || 'N/A' }}</p>
-                <p class="mb-1"><strong>Visit Type:</strong> {{ record.visit_type || 'N/A' }}</p>
-                <p class="mb-1"><strong>Tests Done:</strong> {{ record.test_done || 'N/A' }}</p>
-                <p class="mb-1"><strong>Medicines:</strong></p>
-                <ul v-if="record.medicines && record.medicines.length > 0" class="small ps-4">
-                  <li v-for="(med, i) in record.medicines" :key="i">{{ med }}</li>
-                </ul>
-                <p v-else class="small ps-4">N/A</p>
-                <p class="mb-0"><strong>Prescription Notes:</strong> {{ record.prescription || 'N/A' }}</p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-
     <!-- Create Doctor Modal -->
     <div v-if="showCreateModal" class="modal-overlay" @click.self="closeCreateModal">
       <div class="modal-content card shadow-lg" style="max-width: 500px;">
@@ -136,7 +102,7 @@
           </div>
           <div class="details-body">
             <div v-if="detailsType === 'doctor'" class="mb-2"><strong>Department:</strong> {{ detailsObject?.department }}</div>
-            <div class="mb-2"><strong>Status:</strong> <span :class="detailsObject?.is_blacklisted ? 'text-danger' : 'text-success'">{{ detailsObject?.is_blacklisted ? 'Blacklisted' : 'Active' }}</span></div>
+            <div class="mb-2"><strong>Status:</strong> <span :class="statusClass(detailsObject)">{{ statusLabel(detailsObject) }}</span></div>
             <div class="mb-2"><strong>Created:</strong> {{ formatToIST(detailsObject?.created_at) }}</div>
           </div>
           <hr />
@@ -153,8 +119,6 @@
           </div>
           <div class="d-flex justify-content-end gap-2 mt-3">
             <button class="btn btn-secondary" @click="closeDetails">Close</button>
-            <!-- *** NEW: Export History button for this patient *** -->
-            <button class="btn btn-create" @click="exportPatientHistory(detailsObject.id, detailsObject.name)">Export History</button>
           </div>
         </div>
       </div>
@@ -251,15 +215,13 @@
                       <td>{{ doctor.department }}</td>
                       <td>{{ formatToIST(doctor.created_at) }}</td>
                       <td>
-                        <span :class="doctor.is_blacklisted ? 'text-danger' : 'text-success'">
-                          {{ doctor.is_blacklisted ? 'Blacklisted' : 'Active' }}
-                        </span>
+                        <span :class="statusClass(doctor)">{{ statusLabel(doctor) }}</span>
                       </td>
                       <td class="text-end">
                         <button class="btn btn-sm btn-view me-1" @click="openDetails(doctor, 'doctor')">View</button>
                         <button class="btn btn-sm btn-edit me-1" @click="editItem(doctor, 'doctor')">Edit</button>
-                        <button class="btn btn-sm btn-delete me-1" @click="deleteItem(doctor.user_id, doctor.name, 'doctor')">Delete</button>
-                        <button class="btn btn-sm btn-blacklist" @click="blacklistItem(doctor.user_id, doctor.name)">
+                        <button v-if="doctor.is_active !== false" class="btn btn-sm btn-delete me-1" @click="deactivateItem(doctor.user_id, doctor.name, 'doctor')">Deactivate</button>
+                        <button v-if="doctor.is_active !== false" class="btn btn-sm btn-blacklist" @click="blacklistItem(doctor.user_id, doctor.name)">
                           {{ doctor.is_blacklisted ? 'Unblock' : 'Block' }}
                         </button>
                       </td>
@@ -297,15 +259,13 @@
                       <td>{{ patient.email }}</td>
                       <td>{{ formatToIST(patient.created_at) }}</td>
                       <td>
-                        <span :class="patient.is_blacklisted ? 'text-danger' : 'text-success'">
-                          {{ patient.is_blacklisted ? 'Blacklisted' : 'Active' }}
-                        </span>
+                        <span :class="statusClass(patient)">{{ statusLabel(patient) }}</span>
                       </td>
                       <td class="text-end">
                         <button class="btn btn-sm btn-view me-1" @click="openDetails(patient, 'patient')">View</button>
                         <button class="btn btn-sm btn-edit me-1" @click="editItem(patient, 'patient')">Edit</button>
-                        <button class="btn btn-sm btn-delete me-1" @click="deleteItem(patient.id, patient.name, 'patient')">Delete</button>
-                        <button class="btn btn-sm btn-blacklist" @click="blacklistItem(patient.id, patient.name)">
+                        <button v-if="patient.is_active !== false" class="btn btn-sm btn-delete me-1" @click="deactivateItem(patient.id, patient.name, 'patient')">Deactivate</button>
+                        <button v-if="patient.is_active !== false" class="btn btn-sm btn-blacklist" @click="blacklistItem(patient.id, patient.name)">
                           {{ patient.is_blacklisted ? 'Unblock' : 'Block' }}
                         </button>
                       </td>
@@ -332,7 +292,7 @@
                       <th>Doctor</th>
                       <th>Department</th>
                       <th>Date & Time</th>
-                      <th class="text-end">Patient History</th>
+                      <th class="text-end">Status</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -345,16 +305,18 @@
                       <td>{{ appt.doctor_name }}</td>
                       <td>{{ appt.department }}</td>
                       <td>{{ formatToIST(appt.datetime) }}</td>
-                      <td class="text-end">
-                        <!-- *** UPDATED: Button class and text *** -->
-                        <button class="btn btn-sm btn-view" @click="viewHistory(appt.patient_id, appt.patient_name)">View History</button>
-                      </td>
+                      <!-- Admins see scheduling only; clinical history is for the patient and treating doctors. -->
+                      <td class="text-end text-capitalize">{{ appt.status }}</td>
                     </tr>
                   </tbody>
                 </table>
               </div>
             </div>
           </div>
+        </div>
+
+        <div class="col-lg-12 mb-4">
+          <AuditLog @logout="emit('logout')" />
         </div>
 
       </div>
@@ -366,6 +328,7 @@
 import { ref, onMounted, computed } from 'vue'
 import logo from '../assets/Logo.png'
 import ToastNotification from './ToastNotification.vue'
+import AuditLog from './AuditLog.vue'
 
 const props = defineProps({ user: Object })
 const user = props.user
@@ -387,11 +350,6 @@ const showEditModal = ref(false)
 const editingUser = ref(null)
 const editingType = ref(null)
 const editForm = ref({ name: '', email: '', department_id: null, is_blacklisted: false, password: '' })
-
-// --- *** NEW: History Modal State *** ---
-const showHistoryModal = ref(false)
-const patientHistory = ref([])
-const historyPatientName = ref('')
 
 // --- Create Modal State ---
 const showCreateModal = ref(false)
@@ -550,31 +508,6 @@ function closeDetails() {
   relatedAppointments.value = []
 }
 
-// --- *** NEW: Export Patient History (from Details modal) *** ---
-async function exportPatientHistory(patientId, patientName) {
-   try {
-    toast.value = { message: `Generating history for ${patientName}...`, type: 'success' };
-    // Call the backend API to generate and return the CSV file
-    const blob = await fetchApi(`/api/patients/${patientId}/export-history`, {
-      method: 'GET'
-    }, true); // true = isFile
-
-    // Create a link and click it to download the blob
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.style.display = 'none';
-    a.href = url;
-    a.download = `${patientName.replace(/\s+/g, '_')}_treatment_history.csv`;
-    document.body.appendChild(a);
-    a.click();
-    window.URL.revokeObjectURL(url);
-    a.remove();
-    
-  } catch (error) {
-    // Error handled by fetchApi (it will show a toast)
-  }
-}
-
 function openEditModal(item, type) {
   editingType.value = type
   editingUser.value = item
@@ -651,13 +584,26 @@ async function submitEdit() {
   }
 }
 
-async function deleteItem(userId, name, type) {
-  if (!confirm(`Are you sure you want to permanently DELETE ${type} ${name}? This cannot be undone.`)) return;
+function statusLabel(u) {
+  if (!u) return ''
+  if (u.is_active === false) return 'Deactivated'
+  return u.is_blacklisted ? 'Blacklisted' : 'Active'
+}
+
+function statusClass(u) {
+  if (!u) return ''
+  if (u.is_active === false) return 'text-secondary'
+  return u.is_blacklisted ? 'text-danger' : 'text-success'
+}
+
+// Soft delete: the account can no longer sign in, but appointments and records are kept.
+async function deactivateItem(userId, name, type) {
+  if (!confirm(`Deactivate ${type} ${name}? They will no longer be able to sign in. Their appointments and medical records are kept.`)) return;
   try {
-    const data = await fetchApi(`/api/admin/users/${userId}`, { method: 'DELETE' });
+    const data = await fetchApi(`/api/admin/users/${userId}/deactivate`, { method: 'POST' });
     toast.value = { message: data.message, type: 'success' };
     getDashboardData(); // Refresh all data
-  } catch (e) { 
+  } catch (e) {
     // Toast is handled by fetchApi
   }
 }
@@ -669,7 +615,7 @@ async function blacklistItem(userId, name) {
   if (!confirm(`Are you sure you want to ${action.toLowerCase()} ${name}?`)) return;
   try {
     const payload = { is_blacklisted: !currentlyBlacklisted }
-    const data = await fetchApi(`/api/admin/users/${userId}/blacklist`, { method: 'PUT', body: JSON.stringify(payload) });
+    const data = await fetchApi(`/api/admin/users/${userId}/blacklist`, { method: 'POST', body: JSON.stringify(payload) });
     toast.value = { message: data.message, type: 'success' };
     if (user) {
       const newStatus = (typeof data.is_blacklisted === 'boolean') ? data.is_blacklisted : (data.user && typeof data.user.is_blacklisted === 'boolean' ? data.user.is_blacklisted : !currentlyBlacklisted)
@@ -682,27 +628,6 @@ async function blacklistItem(userId, name) {
   } catch (e) { 
     // Toast is handled by fetchApi
   }
-}
-
-// --- *** UPDATED: This function now opens a modal *** ---
-async function viewHistory(patientId, patientName) {
-  try {
-    const history = await fetchApi(`/api/patients/${patientId}/history`);
-    patientHistory.value = history;
-    historyPatientName.value = patientName;
-    if (history.length === 0) {
-      toast.value = { message: `No history found for ${patientName}.`, type: 'success' };
-    }
-    showHistoryModal.value = true; // Open the modal
-  } catch (e) { 
-    // Toast is handled by fetchApi
-  }
-}
-
-function closeHistoryModal() {
-  showHistoryModal.value = false;
-  patientHistory.value = [];
-  historyPatientName.value = '';
 }
 
 // --- Initialization ---

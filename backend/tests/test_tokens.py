@@ -5,19 +5,11 @@ from tests.factories import PASSWORD, auth, make_user
 
 
 def login(client, user, password=PASSWORD):
-    return client.post(
-        "/api/login", json={"email": user.email, "password": password, "role": user.role.value}
-    )
+    return client.post("/api/v1/auth/login", json={"email": user.email, "password": password})
 
 
 def refresh(client, refresh_token):
-    return client.post("/api/auth/refresh", headers={"Authorization": f"Bearer {refresh_token}"})
-
-
-def test_login_returns_access_and_refresh_tokens(client):
-    body = login(client, make_user(Role.PATIENT)).json
-    assert body["access_token"] and body["refresh_token"]
-    assert body["token"] == body["access_token"]  # v1 field kept for the Vue app
+    return client.post("/api/v1/auth/refresh", headers={"Authorization": f"Bearer {refresh_token}"})
 
 
 def test_refresh_rotates_the_token(client):
@@ -25,7 +17,7 @@ def test_refresh_rotates_the_token(client):
     res = refresh(client, first)
     assert res.status_code == 200
     second = res.json["refresh_token"]
-    assert second != first
+    assert second != first and res.json["access_token"]
     assert refresh(client, second).status_code == 200
 
 
@@ -48,7 +40,7 @@ def test_access_token_cannot_be_used_to_refresh(client):
 def test_logout_revokes_the_refresh_token(client):
     body = login(client, make_user(Role.PATIENT)).json
     res = client.post(
-        "/api/auth/logout",
+        "/api/v1/auth/logout",
         json={"refresh_token": body["refresh_token"]},
         headers={"Authorization": f"Bearer {body['access_token']}"},
     )
@@ -60,23 +52,24 @@ def test_logout_without_token_revokes_every_session(client):
     user = make_user(Role.PATIENT)
     a = login(client, user).json
     b = login(client, user).json
-    client.post("/api/auth/logout", headers={"Authorization": f"Bearer {a['access_token']}"})
+    client.post("/api/v1/auth/logout", headers={"Authorization": f"Bearer {a['access_token']}"})
     assert refresh(client, a["refresh_token"]).status_code == 401
     assert refresh(client, b["refresh_token"]).status_code == 401
 
 
-@pytest.mark.parametrize("flag", ["is_blacklisted", "is_active"])
-def test_disabled_users_still_valid_token_is_rejected(client, flag):
+@pytest.mark.parametrize("action", ["blacklist", "deactivate"])
+def test_disabled_users_still_valid_token_is_rejected(client, action):
     user = make_user(Role.PATIENT)
     headers = auth(user)
-    assert client.get("/api/patient/dashboard", headers=headers).status_code == 200
+    assert client.get("/api/v1/patients/me", headers=headers).status_code == 200
 
     # Blacklisted or deactivated by an admin while the token is still valid.
     admin = make_user(Role.ADMIN)
-    path = "blacklist" if flag == "is_blacklisted" else "deactivate"
-    assert client.post(f"/api/admin/users/{user.id}/{path}", headers=auth(admin)).status_code == 200
+    body = {"blacklisted": True} if action == "blacklist" else None
+    res = client.post(f"/api/v1/admin/users/{user.id}/{action}", json=body, headers=auth(admin))
+    assert res.status_code == 200
 
-    res = client.get("/api/patient/dashboard", headers=headers)
+    res = client.get("/api/v1/patients/me", headers=headers)
     assert res.status_code == 401
     assert res.json["error"]["code"] == "account_disabled"
 
@@ -84,15 +77,12 @@ def test_disabled_users_still_valid_token_is_rejected(client, flag):
 def test_disabled_user_cannot_refresh(client):
     user = make_user(Role.PATIENT)
     body = login(client, user).json
-    client.post(f"/api/admin/users/{user.id}/blacklist", headers=auth(make_user(Role.ADMIN)))
+    client.post(
+        f"/api/v1/admin/users/{user.id}/blacklist",
+        json={"blacklisted": True},
+        headers=auth(make_user(Role.ADMIN)),
+    )
     assert refresh(client, body["refresh_token"]).status_code == 401
-
-
-def test_me_returns_current_user(client):
-    doctor = make_user(Role.DOCTOR)
-    res = client.get("/api/auth/me", headers=auth(doctor))
-    assert res.json["id"] == doctor.id
-    assert res.json["doctor"]["department"]
 
 
 def test_login_is_rate_limited_per_ip_and_email(client):

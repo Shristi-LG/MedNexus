@@ -50,6 +50,25 @@ def test_unexpected_error_returns_500_without_details():
     assert "secret" not in res.get_data(as_text=True)
 
 
+def test_openapi_document(client):
+    spec = client.get("/api/openapi.json").json
+    assert "/api/v1/appointments" in spec["paths"]
+    assert "bearerAuth" in spec["components"]["securitySchemes"]
+    login = spec["paths"]["/api/v1/auth/login"]["post"]
+    assert login["security"] == [{}]
+    assert client.get("/api/docs").status_code == 200
+
+
+def test_validation_errors_use_the_envelope(client):
+    res = client.post("/api/v1/auth/login", json={"email": "a@b.c"})
+    assert res.status_code == 422
+    assert res.json["error"] == {
+        "code": "validation_failed",
+        "message": "The request failed validation.",
+        "details": {"password": ["Missing data for required field."]},
+    }
+
+
 def test_models_match_migrations(app):
     """Fails if a model changed without a migration (same as `flask db check`)."""
     with app.app_context():

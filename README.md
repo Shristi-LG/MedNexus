@@ -4,9 +4,9 @@ Hospital management system for admins, doctors and patients: a Flask REST API ba
 PostgreSQL, with a Vue 3 single-page frontend.
 
 > v2 rebuild in progress. Done: Milestone 1 (app factory, service layer, PostgreSQL with
-> Alembic, Docker Compose) and Milestone 2 (record-level access control, audit logging,
-> refresh tokens, soft delete). The API still serves the v1 paths under `/api` so the
-> current frontend keeps working; `/api/v1` arrives in Milestone 3.
+> Alembic, Docker Compose), Milestone 2 (record-level access control, audit logging,
+> refresh tokens, soft delete) and Milestone 3 (structured medical records, slot-based
+> booking with database constraints, validated `/api/v1` with OpenAPI docs).
 
 ## Run with Docker
 
@@ -18,17 +18,22 @@ docker compose up --build
 | Service | URL |
 | --- | --- |
 | API health | http://localhost:8000/api/v1/health |
+| API docs (Swagger UI) | http://localhost:8000/api/docs |
 | Mailpit inbox | http://localhost:8025 |
 
 On start the API container applies migrations (`flask db upgrade`) and seeds the
 departments and the first admin from `FIRST_ADMIN_*`. Set `SEED_DEMO=1` to also create
-`doctor@mednexus.local` and `patient@mednexus.local` (password `Demo-Password-123`).
+`doctor@mednexus.local` (with a week of availability) and `patient@mednexus.local`
+(password `Demo-Password-123`).
 
 Frontend:
 
 ```bash
 cd frontend && npm ci && npm run dev   # http://localhost:5173
 ```
+
+The dev server proxies `/api` to the API on port 8000. For another API location, build
+with `VITE_API_BASE=https://api.example.com/api/v1 npm run build`.
 
 ## Develop without Docker (dev container / Codespaces)
 
@@ -67,15 +72,53 @@ backend/
 │   ├── security.py      password hashing, JWT user loading, @roles_required
 │   ├── models/          SQLAlchemy models
 │   ├── services/        business rules; views call one service function each
-│   ├── api/             blueprints: auth, directory, appointments, patients, doctors, admin, system
-│   └── schemas/         response serialisers (Marshmallow from Milestone 3)
+│   ├── api/             /api/v1 blueprints (flask-smorest): auth, directory, appointments,
+│   │                    patients, doctors, admin; plus system (health)
+│   ├── policies/        record-level access rules
+│   └── schemas/         Marshmallow request/response schemas (also drive the OpenAPI docs)
 ├── migrations/          Alembic
 ├── scripts/seed.py      departments, first admin, demo data
 └── tests/
 ```
 
+## API
+
+All endpoints live under `/api/v1`; the OpenAPI document is at `/api/openapi.json` and
+Swagger UI at `/api/docs`. Request bodies and query strings are validated by Marshmallow
+schemas that reject unknown fields. Times are ISO 8601 with a time zone and are stored in
+UTC.
+
+| Area | Endpoints |
+| --- | --- |
+| Auth | `POST /auth/signup`, `/auth/login`, `/auth/refresh`, `/auth/logout`; `GET /auth/me` |
+| Directory | `GET /departments`, `/departments/{id}/doctors`, `/doctors/{id}`, `/doctors/{id}/slots` |
+| Appointments | `POST`/`GET /appointments`; `POST /appointments/{id}/cancel`, `/complete`; `PUT`/`GET /appointments/{id}/record` |
+| Patients | `GET`/`PATCH /patients/me`; `GET /patients/{id}/history`; `POST /patients/{id}/history/export`; `GET /exports/{job_id}`, `/exports/{job_id}/download` |
+| Doctors | `PATCH /doctors/me`; `GET`/`POST /doctors/me/availability`; `DELETE /doctors/me/availability/{id}` |
+| Admin | `GET /admin/stats`, `/admin/users`, `/admin/audit-logs`; `POST /admin/doctors`, `/admin/departments`; `PATCH /admin/users/{id}`, `/admin/departments/{id}`; `POST /admin/users/{id}/blacklist`, `/deactivate` |
+
 Errors always have the shape
-`{"error": {"code": "slot_taken", "message": "...", "details": {}}}`.
+`{"error": {"code": "slot_taken", "message": "...", "details": {}}}`; validation errors
+are `422 validation_failed` with the messages per field in `details`.
+
+## Scheduling and records
+
+Doctors publish availability blocks (`POST /doctors/me/availability`). Patients see free
+slots cut from those blocks at the doctor's slot length (10–60 minutes, 30 by default)
+and book one with a visit type (consultation, follow-up, emergency).
+
+Double booking is prevented in the database, not just in code: PostgreSQL exclusion
+constraints stop a doctor's or a patient's active appointments from overlapping, and a
+doctor's availability blocks from overlapping. Booking locks the availability block, so a
+doctor cannot remove it while a booking is in flight; blocks with bookings cannot be
+removed at all. Patients can cancel up to 2 hours before the start
+(`CANCELLATION_CUTOFF_HOURS`).
+
+The doctor writes a medical record for the visit: a diagnosis, treatment notes and
+prescription items (medicine, dosage, frequency, duration, instructions). A visit can
+only be completed once it has a record, and the record is locked after completion.
+Patients and their treating doctors can export the history as CSV: the export runs as a
+job (`202` with a job id), and the file can be downloaded for 24 hours.
 
 ## Access control and audit logging
 
@@ -93,16 +136,17 @@ the service layer:
 Admins run the hospital but never read clinical notes: they see counts and schedules,
 not diagnoses.
 
-Clinical reads and writes (`history.view`, `history.export`, `record.update`,
-`appointment.complete`/`cancel`), user management and failed logins are written to
+Clinical reads and writes (`history.view`, `history.export`, `history.download`,
+`record.view`, `record.create`/`update`, `appointment.book`/`complete`/`cancel`), user management and failed logins are written to
 `audit_logs` with the request id, IP and user agent. Entries are added in the same
 transaction as the action, and denied attempts are recorded too. Only field names are
 logged, never clinical text. The table is append-only in the database: the app role has
 no `UPDATE`/`DELETE`/`TRUNCATE` grant, and a trigger rejects them for every role. Admins
-search it at `GET /api/admin/audit-logs` and on the admin dashboard.
+search it at `GET /api/v1/admin/audit-logs` and on the admin dashboard.
 
 Access tokens last 15 minutes. Refresh tokens last 7 days, are rotated on every use
-(`POST /api/auth/refresh`), and are revoked on logout. Reusing a rotated token revokes
+(`POST /api/v1/auth/refresh`), and are revoked on logout. The frontend refreshes an
+expired access token once and retries the request. Reusing a rotated token revokes
 all of that user's sessions. Login is rate-limited to 5 attempts per minute per IP and
 email. Deleting a user deactivates them; their appointments and records are kept.
 

@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local data and secrets
+*.db
+.env
+exports/
+
+# OS / editor
+*.lnk
+.DS_Store
+.idea/

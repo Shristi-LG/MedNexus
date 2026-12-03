@@ -1,0 +1,69 @@
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from app.errors import BadRequest, Conflict, Forbidden, Unauthorized
+from app.extensions import db
+from app.models import PatientProfile, Role, User
+from app.security import hash_password, verify_password
+
+MIN_PASSWORD_LENGTH = 8
+
+# Verified against when the email is unknown, so a miss costs as much as a wrong password.
+_DUMMY_HASH = "$2b$12$yllOJzPdRN0G8oeyZx0alOSHfzGA.6weyDw/PUcFF1xUYrUzdLlDy"
+
+
+def normalise_email(email) -> str:
+    return email.strip() if isinstance(email, str) else ""
+
+
+def validate_password(password) -> None:
+    if not isinstance(password, str) or len(password) < MIN_PASSWORD_LENGTH:
+        raise BadRequest(f"Password must be at least {MIN_PASSWORD_LENGTH} characters.")
+
+
+def email_taken(email: str, exclude_user_id: int | None = None) -> bool:
+    query = select(User.id).where(User.email == email)
+    if exclude_user_id is not None:
+        query = query.where(User.id != exclude_user_id)
+    return db.session.scalar(query) is not None
+
+
+def signup_patient(full_name, email, password) -> User:
+    email = normalise_email(email)
+    full_name = full_name.strip() if isinstance(full_name, str) else ""
+    if not full_name or not email or not password:
+        raise BadRequest("Name, email and password are required.")
+    validate_password(password)
+    if email_taken(email):
+        raise Conflict("Email already registered.", code="email_taken")
+
+    user = User(
+        full_name=full_name,
+        email=email,
+        role=Role.PATIENT,
+        password_hash=hash_password(password),
+        patient_profile=PatientProfile(),
+    )
+    db.session.add(user)
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        raise Conflict("Email already registered.", code="email_taken") from None
+    return user
+
+
+def authenticate(email, password, role) -> User:
+    email = normalise_email(email)
+    role = role.strip().lower() if isinstance(role, str) else ""
+    if not email or not password or not role:
+        raise BadRequest("Email, password, and role are required.")
+
+    user = db.session.scalar(select(User).where(User.email == email))
+    password_ok = verify_password(password, user.password_hash if user else _DUMMY_HASH)
+    # Same message for unknown email, wrong password and wrong role.
+    if user is None or not password_ok or user.role.value != role:
+        raise Unauthorized("Invalid credentials.", code="invalid_credentials")
+    if user.is_blacklisted:
+        raise Forbidden("This account has been suspended.", code="account_suspended")
+    return user

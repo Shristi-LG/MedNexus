@@ -1,796 +1,465 @@
 <template>
-  <div class="hero-bg-admin">
-    <ToastNotification 
-      v-if="toast"
-      :message="toast.message" 
-      :type="toast.type"
-      @close="toast = null"
-    />
+  <div class="dashboard">
+    <ToastNotification v-if="toast" :message="toast.message" :type="toast.type" @close="toast = null" />
 
-    <div v-if="isLoading" class="loading-overlay">
-      <div class="spinner-border text-primary" role="status">
-        <span class="visually-hidden">Loading...</span>
-      </div>
+    <div v-if="busy" class="loading-overlay">
+      <div class="spinner-border text-primary" role="status"><span class="visually-hidden">Loading...</span></div>
     </div>
 
-    <div v-if="currentView === 'setAvailability'" class="modal-overlay" @click.self="currentView = 'dashboard'">
-      <div class="modal-content card shadow-lg">
+    <!-- Medical record -->
+    <div v-if="modal === 'record'" class="modal-overlay" @click.self="modal = null">
+      <div class="modal-content wide card shadow-lg">
         <div class="card-header d-flex justify-content-between align-items-center">
-          <h5 class="mb-0">Set Your Availability</h5>
-          <button @click="currentView = 'dashboard'" class="btn-close" aria-label="Close"></button>
+          <h5 class="mb-0">Medical Record</h5>
+          <button class="btn-close" aria-label="Close" @click="modal = null"></button>
         </div>
-        <div class="card-body"> 
-          <p class="text-muted text-center mb-3">
-            You are setting availability for the <strong>{{ doctorInfo.department }}</strong> department.
-            Select the time blocks you will be available for the next 7 days.
-          </p>
-          
-          <div class="row d-none d-md-flex fw-bold text-center text-muted mb-2 px-2">
-            <div class="col-md-4 text-start">Date</div>
-            <div class="col-md-4">Morning</div>
-            <div class="col-md-4">Evening</div>
+        <form class="card-body" @submit.prevent="saveRecord">
+          <div class="info-panel d-flex justify-content-between flex-wrap gap-2 mb-3">
+            <span><strong>Patient:</strong> {{ editing.patient.full_name }}</span>
+            <span><strong>Visit:</strong> {{ formatDateTime(editing.starts_at) }}</span>
+            <span><strong>Type:</strong> {{ visitTypeLabel(editing.visit_type) }}</span>
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="r-diagnosis">Diagnosis <span class="text-danger">*</span></label>
+            <textarea id="r-diagnosis" v-model="recordForm.diagnosis" class="form-control" rows="2" required maxlength="2000"></textarea>
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="r-notes">Treatment notes</label>
+            <textarea id="r-notes" v-model="recordForm.treatment_notes" class="form-control" rows="3" maxlength="10000"></textarea>
           </div>
 
-          <div v-for="slot in availabilitySlots" :key="slot.date" class="row g-2 mb-2 align-items-center availability-row px-2">
-            <div class="col-md-4">
-              <div class="p-2 rounded bg-light text-dark h-100 d-flex flex-column justify-content-center date-col">
-                <strong>{{ slot.dayName }}</strong>
-                <div class="small">{{ slot.date }}</div>
-              </div>
-            </div>
-            <div class="col-6 col-md-4">
-              <button 
-                class="btn w-100 h-100 slot-toggle-btn"
-                :class="slot.morning ? 'btn-success' : (slot.morningDisabled ? 'btn-secondary disabled' : 'btn-outline-secondary')"
-                :disabled="slot.morningDisabled"
-                @click="toggleSlot(slot, 'morning')">
-                <span class="d-md-none small">Morning</span>
-                <span class="d-none d-md-inline">8:00 AM - 12:00 PM</span>
-                <span v-if="slot.morningDisabled" class="badge bg-danger ms-2">Booked</span>
-              </button>
-            </div>
-            <div class="col-6 col-md-4">
-              <button 
-                class="btn w-100 h-100 slot-toggle-btn"
-                :class="slot.evening ? 'btn-success' : (slot.eveningDisabled ? 'btn-secondary disabled' : 'btn-outline-secondary')"
-                :disabled="slot.eveningDisabled"
-                @click="toggleSlot(slot, 'evening')">
-                <span class="d-md-none small">Evening</span>
-                <span class="d-none d-md-inline">4:00 PM - 9:00 PM</span>
-                <span v-if="slot.eveningDisabled" class="badge bg-danger ms-2">Booked</span>
-              </button>
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <label class="form-label mb-0">Prescription</label>
+            <button type="button" class="btn btn-sm btn-outline-primary" :disabled="recordForm.items.length >= 30" @click="addItem">+ Add medicine</button>
+          </div>
+          <p v-if="recordForm.items.length === 0" class="text-muted small">No medicines prescribed.</p>
+          <div v-for="(item, i) in recordForm.items" :key="i" class="row g-2 align-items-center mb-2">
+            <div class="col-md-3"><input v-model="item.medicine" class="form-control form-control-sm" placeholder="Medicine *" required maxlength="200" /></div>
+            <div class="col-md-2"><input v-model="item.dosage" class="form-control form-control-sm" placeholder="Dosage" maxlength="100" /></div>
+            <div class="col-md-2"><input v-model="item.frequency" class="form-control form-control-sm" placeholder="Frequency" maxlength="100" /></div>
+            <div class="col-md-1"><input v-model.number="item.duration_days" type="number" min="1" max="365" class="form-control form-control-sm" placeholder="Days" /></div>
+            <div class="col-md-3"><input v-model="item.instructions" class="form-control form-control-sm" placeholder="Instructions" maxlength="500" /></div>
+            <div class="col-md-1 text-end">
+              <button type="button" class="btn btn-sm btn-outline-danger" aria-label="Remove medicine" @click="recordForm.items.splice(i, 1)">&times;</button>
             </div>
           </div>
 
-            <div class="d-flex justify-content-end gap-2 mt-4 px-2">
-            <button class="btn btn-secondary" @click="currentView = 'dashboard'">Cancel</button>
-            <button class="btn btn-primary" :disabled="isLoading" @click="saveAvailability">Save Availability</button>
+          <div class="d-flex justify-content-end gap-2 mt-4">
+            <button type="button" class="btn btn-secondary" @click="modal = null">Cancel</button>
+            <button type="submit" class="btn btn-primary" :disabled="busy">Save Record</button>
           </div>
-        </div>
+        </form>
       </div>
     </div>
 
-    <div v-if="currentView === 'updateHistory'" class="modal-overlay" @click.self="closeHistoryModal">
-      <div class="modal-content card shadow-lg">
+    <!-- Patient history -->
+    <div v-if="modal === 'history'" class="modal-overlay" @click.self="modal = null">
+      <div class="modal-content wide card shadow-lg">
         <div class="card-header d-flex justify-content-between align-items-center">
-          <h5 class="mb-0">Update Patient History</h5>
-          <button @click="closeHistoryModal" class="btn-close" aria-label="Close"></button>
+          <h5 class="mb-0">History of {{ historyPatient.full_name }}</h5>
+          <button class="btn-close" aria-label="Close" @click="modal = null"></button>
         </div>
-        <div class="card-body"> 
-          <div class="patient-info-header">
-            <div>
-              <strong>Patient:</strong> {{ editingAppointment?.patient_name }}
-            </div>
-            <div>
-              <strong>Department:</strong> {{ doctorInfo.department }}
+        <div class="card-body">
+          <div v-if="history.items.length === 0" class="text-center text-muted">No completed visits yet.</div>
+          <div v-for="visit in history.items" :key="visit.id" class="history-record card mb-3">
+            <div class="card-body">
+              <div class="d-flex justify-content-between flex-wrap gap-2">
+                <h6 class="text-primary mb-1">{{ visit.doctor.full_name }} ({{ visit.doctor.department }})</h6>
+                <span class="badge bg-info text-dark">{{ visitTypeLabel(visit.visit_type) }}</span>
+              </div>
+              <p class="text-muted small mb-2">{{ formatDateTime(visit.starts_at) }}</p>
+              <template v-if="visit.record">
+                <p class="mb-1"><strong>Diagnosis:</strong> {{ visit.record.diagnosis }}</p>
+                <p v-if="visit.record.treatment_notes" class="mb-1 pre-line"><strong>Notes:</strong> {{ visit.record.treatment_notes }}</p>
+                <PrescriptionTable :items="visit.record.prescription_items" />
+              </template>
             </div>
           </div>
-          <form @submit.prevent="submitHistoryUpdate">
-            <div class="row">
-              <div class="col-md-6 mb-3">
-                <label for="visit_type" class="form-label">Visit Type</label>
-                <input type="text" class="form-control" id="visit_type" v-model="historyForm.visit_type">
-              </div>
-              <div class="col-md-6 mb-3">
-                <label for="test_done" class="form-label">Test Done</label>
-                <input type="text" class="form-control" id="test_done" v-model="historyForm.test_done">
-              </div>
-            </div>
-            <div class="mb-3">
-              <label for="diagnosis" class="form-label">Diagnosis</label>
-              <textarea class="form-control" id="diagnosis" rows="2" v-model="historyForm.diagnosis"></textarea>
-            </div>
-            <div class="mb-3">
-              <label for="prescription" class="form-label">Prescription / Treatment Notes</label>
-              <textarea class="form-control" id="prescription" rows="3" v-model="historyForm.prescription"></textarea>
-            </div>
-            <div class="mb-3">
-              <label for="medicines" class="form-label">Medicines (e.g., "Paracetamol 1-0-1")</label>
-              <textarea class="form-control" id="medicines" rows="3" v-model="historyForm.medicines" placeholder="One medicine per line..."></textarea>
-            </div>
-            <div class="d-flex justify-content-end gap-2 mt-4">
-              <button type="button" class="btn btn-secondary" @click="closeHistoryModal">Cancel</button>
-              <button type="submit" class="btn btn-primary" :disabled="isLoading">Save History</button>
-            </div>
-          </form>
+          <Pager :page="history.page" :per-page="history.per_page" :total="history.total" @change="loadHistory" />
         </div>
       </div>
     </div>
 
-    <div v-if="currentView === 'editProfile'" class="modal-overlay" @click.self="currentView = 'dashboard'">
+    <!-- Profile -->
+    <div v-if="modal === 'profile'" class="modal-overlay" @click.self="modal = null">
       <div class="modal-content card shadow-lg">
         <div class="card-header d-flex justify-content-between align-items-center">
           <h5 class="mb-0">Edit Your Profile</h5>
-          <button @click="currentView = 'dashboard'" class="btn-close" aria-label="Close"></button>
+          <button class="btn-close" aria-label="Close" @click="modal = null"></button>
         </div>
-        <div class="card-body"> 
-          <form @submit.prevent="saveProfile">
-            <div class="mb-3">
-              <label for="profile-name" class="form-label">Your Name</label>
-              <input type="text" class="form-control" id="profile-name" v-model="profileForm.name">
+        <form class="card-body" @submit.prevent="saveProfile">
+          <div class="mb-3">
+            <label class="form-label" for="d-name">Your name</label>
+            <input id="d-name" v-model.trim="profileForm.full_name" class="form-control" required maxlength="120" />
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="d-spec">Specialization</label>
+            <input id="d-spec" v-model="profileForm.specialization" class="form-control" maxlength="200" />
+          </div>
+          <div class="row">
+            <div class="col-md-6 mb-3">
+              <label class="form-label" for="d-exp">Years of experience</label>
+              <input id="d-exp" v-model.number="profileForm.experience_years" type="number" min="0" max="70" class="form-control" />
             </div>
-            <div class="mb-3">
-              <label for="profile-spec" class="form-label">Specialization Details</label>
-              <input type="text" class="form-control" id="profile-spec" v-model="profileForm.specialization_details" :placeholder="doctorInfo.department">
+            <div class="col-md-6 mb-3">
+              <label class="form-label" for="d-slot">Appointment length</label>
+              <select id="d-slot" v-model.number="profileForm.slot_minutes" class="form-select">
+                <option v-for="m in SLOT_LENGTHS" :key="m" :value="m">{{ m }} minutes</option>
+              </select>
             </div>
-            <div class="mb-3">
-              <label for="profile-exp" class="form-label">Years of Experience</label>
-              <input type="number" class="form-control" id="profile-exp" v-model.number="profileForm.experience_years">
-            </div>
-            <div class="mb-3">
-              <label for="profile-edu" class="form-label">Education / Qualifications</label>
-              <input type="text" class="form-control" id="profile-edu" v-model="profileForm.education" placeholder="e.g., MBBS, MD">
-            </div>
-            <div class="mb-3">
-              <label for="profile-bio" class="form-label">Biography</label>
-              <textarea class="form-control" id="profile-bio" rows="4" v-model="profileForm.bio" placeholder="Write a short bio..."></textarea>
-            </div>
-            
-            <div class="d-flex justify-content-end gap-2 mt-4">
-              <button type="button" class="btn btn-secondary" @click="currentView = 'dashboard'">Cancel</button>
-              <button type="submit" class="btn btn-primary" :disabled="isLoading">Save Profile</button>
-            </div>
-          </form>
-        </div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="d-edu">Education / qualifications</label>
+            <input id="d-edu" v-model="profileForm.education" class="form-control" placeholder="e.g. MBBS, MD" maxlength="500" />
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="d-bio">Biography</label>
+            <textarea id="d-bio" v-model="profileForm.bio" class="form-control" rows="4" maxlength="4000"></textarea>
+          </div>
+          <div class="d-flex justify-content-end gap-2">
+            <button type="button" class="btn btn-secondary" @click="modal = null">Cancel</button>
+            <button type="submit" class="btn btn-primary" :disabled="busy">Save Profile</button>
+          </div>
+        </form>
       </div>
     </div>
 
-
     <nav class="top-nav">
       <div class="container-fluid d-flex align-items-center">
-        <div class="left-actions d-flex align-items-center justify-content-start" style="flex: 1;">
-            <span class="nav-title ms-2">Doctors' Dashboard</span>
-        </div>
-        <div class="nav-center d-flex align-items-center justify-content-center">
-          <img :src="logo" alt="logo" class="logo-img" />
-        </div>
-        <div class="right-actions d-flex align-items-center justify-content-end" style="flex:1">
-          <span class="user-name me-3">Welcome, {{ user?.name || 'Doctor' }}</span>
-          <button @click="$emit('logout')" class="logout-btn">Logout</button>
+        <div class="d-flex align-items-center" style="flex: 1"><span class="nav-title ms-2">Doctors' Dashboard</span></div>
+        <div class="nav-center"><img :src="logo" alt="logo" class="logo-img" /></div>
+        <div class="d-flex align-items-center justify-content-end" style="flex: 1">
+          <span class="user-name me-3">Welcome, {{ user?.full_name || 'Doctor' }}</span>
+          <a href="#" class="nav-link me-2" @click.prevent="openProfile">Edit Profile</a>
+          <span class="nav-divider">|</span>
+          <button class="logout-btn ms-2" @click="emit('logout')">Logout</button>
         </div>
       </div>
     </nav>
 
-    <main class="container-fluid mt-4 admin-content admin-main-content" v-if="currentView === 'dashboard'">
-      
+    <main class="container-fluid mt-4 main-content">
       <div class="row">
-        <div class="col-md-6 mb-4">
+        <div class="col-md-4 mb-4">
           <div class="stat-card">
-            <div class="stat-card-body">
-              <div class="stat-card-title">Upcoming Appointments</div>
-              <div class="stat-card-value">{{ upcomingAppointments.length }}</div>
-            </div>
+            <div><div class="stat-card-title">Open Appointments</div><div class="stat-card-value">{{ open.length }}</div></div>
             <div class="stat-card-icon">📅</div>
           </div>
         </div>
-        <div class="col-md-6 mb-4">
+        <div class="col-md-4 mb-4">
           <div class="stat-card">
-            <div class="stat-card-body">
-              <div class="stat-card-title">Assigned Patients</div>
-              <div class="stat-card-value">{{ assignedPatients.length }}</div>
-            </div>
+            <div><div class="stat-card-title">Patients</div><div class="stat-card-value">{{ patients.length }}</div></div>
             <div class="stat-card-icon">👤</div>
           </div>
         </div>
-      </div>
-
-      <div class="row">
-        <div class="col-md-6 mb-4">
-          <div class="card shadow-sm h-100">
-            <div class="card-body d-flex flex-column justify-content-between text-center">
-              <div>
-                <h5 class="card-title mb-1" style="font-weight: 700;">Set Your Availability</h5>
-                <p class="text-muted mb-0">Manage your schedule for the next 7 days.</p>
-              </div>
-              <button class="btn btn-create btn-lg mt-3" @click="openAvailabilityModal">
-                Provide Availability
-              </button>
-            </div>
-          </div>
-        </div>
-        <div class="col-md-6 mb-4">
-          <div class="card shadow-sm h-100">
-            <div class="card-body d-flex flex-column justify-content-between text-center">
-              <div>
-                <h5 class="card-title mb-1" style="font-weight: 700;">Update Your Profile</h5>
-                <p class="text-muted mb-0">Update your bio, experience, and education.</p>
-              </div>
-              <button class="btn btn-primary btn-lg mt-3" @click="openProfileModal">
-                Edit Profile
-              </button>
-            </div>
+        <div class="col-md-4 mb-4">
+          <div class="stat-card">
+            <div><div class="stat-card-title">Availability Blocks</div><div class="stat-card-value">{{ blocks.length }}</div></div>
+            <div class="stat-card-icon">🕒</div>
           </div>
         </div>
       </div>
 
-
-      <div class="row">
-        <div class="col-lg-12 mb-4">
-          <div class="card shadow-sm">
-            <div class="card-header">
-              <h5 class="mb-0">Upcoming Appointments</h5>
+      <!-- Availability -->
+      <div class="card shadow-sm mb-4">
+        <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+          <h5 class="mb-0">Your Availability</h5>
+          <span class="text-muted small">Patients book {{ slotMinutes }}-minute slots inside these blocks (shown in your local time).</span>
+        </div>
+        <div class="card-body">
+          <form class="row g-2 align-items-end mb-3" @submit.prevent="addBlock">
+            <div class="col-md-3">
+              <label class="form-label small mb-1" for="b-date">Date</label>
+              <input id="b-date" v-model="blockForm.date" type="date" class="form-control form-control-sm" :min="today" required />
             </div>
-            <div class="card-body">
-              <div class="table-responsive">
-                <table class="table table-hover align-middle">
-                  <thead>
-                    <tr>
-                      <th>Sr No.</th>
-                      <th>Patient Name</th>
-                      <th>Date & Time</th>
-                      <!-- *** REMOVED "Patient History" COLUMN *** -->
-                      <th class="text-end">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr v-if="upcomingAppointments.length === 0">
-                      <!-- *** UPDATED colspan to 4 *** -->
-                      <td colspan="4" class="text-center text-muted">No upcoming appointments.</td>
-                    </tr>
-                    <tr v-for="appt in upcomingAppointments" :key="appt.id">
-                      <td>{{ appt.id }}</td>
-                      <td>{{ appt.patient_name }}</td>
-                      <!-- *** UPDATED: toLocaleString() is cleaner *** -->
-                      <td>{{ new Date(appt.datetime).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'UTC' }) }}</td>
-                      <!-- *** REMOVED "View" button cell *** -->
-                      <td class="text-end">
-                        <button class="btn btn-sm btn-edit me-1" @click="openHistoryModal(appt)">Update</button>
-                        <button class="btn btn-sm btn-create" @click="markComplete(appt.id)">Mark as Complete</button>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
+            <div class="col-md-3">
+              <label class="form-label small mb-1" for="b-start">From</label>
+              <input id="b-start" v-model="blockForm.start" type="time" class="form-control form-control-sm" required />
             </div>
-          </div>
+            <div class="col-md-3">
+              <label class="form-label small mb-1" for="b-end">To</label>
+              <input id="b-end" v-model="blockForm.end" type="time" class="form-control form-control-sm" required />
+            </div>
+            <div class="col-md-3">
+              <button type="submit" class="btn btn-sm btn-create w-100" :disabled="busy">Add Block</button>
+            </div>
+          </form>
+          <table class="table table-hover align-middle">
+            <thead><tr><th>Date</th><th>Time</th><th>Booked</th><th class="text-end">Actions</th></tr></thead>
+            <tbody>
+              <tr v-if="blocks.length === 0"><td colspan="4" class="text-center text-muted">No upcoming availability. Add a block so patients can book.</td></tr>
+              <tr v-for="block in blocks" :key="block.id">
+                <td>{{ formatDate(block.starts_at, { weekday: 'short' }) }}</td>
+                <td>{{ formatTime(block.starts_at) }} – {{ formatTime(block.ends_at) }}</td>
+                <td>{{ block.booked }}</td>
+                <td class="text-end">
+                  <button class="btn btn-sm btn-delete" :disabled="block.booked > 0" :title="block.booked ? 'Blocks with bookings cannot be removed' : ''" @click="removeBlock(block)">Remove</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
 
-      <div class="row">
-        <div class="col-lg-12 mb-4">
-          <div class="card shadow-sm">
-            <div class="card-header">
-              <h5 class="mb-0">Assigned Patients</h5>
-            </div>
-            <div class="card-body">
-              <div class="table-responsive">
-                <table class="table table-hover align-middle">
-                  <thead>
-                    <tr>
-                      <th>Patient Name</th>
-                      <th>Email</th>
-                      <th class="text-end">View History</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                     <tr v-if="assignedPatients.length === 0">
-                      <td colspan="3" class="text-center text-muted">No patients assigned yet.</td>
-                    </tr>
-                    <tr v-for="patient in assignedPatients" :key="patient.id">
-                      <td>{{ patient.name }}</td>
-                      <td>{{ patient.email }}</td>
-                      <td class="text-end">
-                        <button class="btn btn-sm btn-view" @click="viewHistory(patient.id, patient.name)">View</button>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </div>
+      <!-- Appointments -->
+      <div class="card shadow-sm mb-4">
+        <div class="card-header"><h5 class="mb-0">Open Appointments</h5></div>
+        <div class="card-body table-responsive">
+          <table class="table table-hover align-middle">
+            <thead><tr><th>Patient</th><th>Date &amp; time</th><th>Visit type</th><th>Record</th><th class="text-end">Actions</th></tr></thead>
+            <tbody>
+              <tr v-if="open.length === 0"><td colspan="5" class="text-center text-muted">No open appointments.</td></tr>
+              <tr v-for="appt in open" :key="appt.id">
+                <td>{{ appt.patient.full_name }}</td>
+                <td>{{ formatDateTime(appt.starts_at) }}</td>
+                <td>{{ visitTypeLabel(appt.visit_type) }}</td>
+                <td>
+                  <span class="badge" :class="appt.has_record ? 'bg-success' : 'bg-secondary'">{{ appt.has_record ? 'Written' : 'Missing' }}</span>
+                </td>
+                <td class="text-end text-nowrap">
+                  <button class="btn btn-sm btn-edit me-1" @click="openRecord(appt)">{{ appt.has_record ? 'Edit Record' : 'Write Record' }}</button>
+                  <button class="btn btn-sm btn-view me-1" @click="openHistory(appt.patient)">History</button>
+                  <button class="btn btn-sm btn-create" :disabled="!appt.has_record" :title="appt.has_record ? '' : 'Write the record first'" @click="complete(appt)">Complete</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
 
+      <!-- Patients -->
+      <div class="card shadow-sm mb-4">
+        <div class="card-header"><h5 class="mb-0">Your Patients</h5></div>
+        <div class="card-body">
+          <table class="table table-hover align-middle">
+            <thead><tr><th>Patient</th><th>Visits</th><th class="text-end">History</th></tr></thead>
+            <tbody>
+              <tr v-if="patients.length === 0"><td colspan="3" class="text-center text-muted">No patients yet.</td></tr>
+              <tr v-for="p in patients" :key="p.id">
+                <td>{{ p.full_name }}</td>
+                <td>{{ p.visits }}</td>
+                <td class="text-end"><button class="btn btn-sm btn-view" @click="openHistory(p)">View</button></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
     </main>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
-import logo from '../assets/Logo.png' 
+import { computed, onMounted, ref } from 'vue'
+import logo from '../assets/Logo.png'
 import ToastNotification from './ToastNotification.vue'
+import Pager from './Pager.vue'
+import PrescriptionTable from './PrescriptionTable.vue'
+import { api, errorMessage } from '../api/client'
+import { formatDate, formatDateTime, formatTime, localDateKey, localToIso, visitTypeLabel } from '../utils/format'
+
+const SLOT_LENGTHS = [10, 15, 20, 30, 45, 60]
+const ITEM_FIELDS = ['medicine', 'dosage', 'frequency', 'duration_days', 'instructions']
 
 const props = defineProps({ user: Object })
-const user = props.user
+const emit = defineEmits(['logout', 'update:user'])
 
-const emit = defineEmits(['logout'])
-
-// --- Use refs for dynamic data ---
-const upcomingAppointments = ref([])
-const assignedPatients = ref([])
-const doctorInfo = ref({}) // To store doctor's own info, like department
-
-// --- Page State ---
-const currentView = ref('dashboard') // 'dashboard', 'setAvailability', 'updateHistory', 'editProfile'
-const isLoading = ref(false)
+const modal = ref(null) // record | history | profile
+const busy = ref(false)
 const toast = ref(null)
-const availabilitySlots = ref([]) // For the 7-day modal
+const today = localDateKey(new Date())
 
-// --- NEW: Helper function to check for existing bookings ---
-function slotHasBookingOnPeriod(dateString, period) {
-  try {
-    const appts = upcomingAppointments.value || []
-    return appts.some(a => {
-      if (!a.datetime) return false
-      const d = new Date(a.datetime)
-      // Convert appointment UTC time to YYYY-MM-DD string
-      const apptDateStr = d.toISOString().split('T')[0]
-      if (apptDateStr !== dateString) return false
-      
-      const h = d.getUTCHours()
-      if (period === 'morning') return h >= 8 && h < 12 // 8:00 - 11:59
-      if (period === 'evening') return h >= 16 && h < 21 // 16:00 - 20:59
-      return false
-    })
-  } catch (e) {
-    console.error("Error checking slot booking:", e)
-    return false
+const appointments = ref([]) // booked and completed
+const blocks = ref([])
+const slotMinutes = ref(props.user?.doctor?.slot_minutes || 30)
+const editing = ref(null)
+const recordForm = ref({ diagnosis: '', treatment_notes: '', items: [] })
+const historyPatient = ref(null)
+const history = ref({ items: [], page: 1, per_page: 10, total: 0 })
+const profileForm = ref({})
+const blockForm = ref({ date: today, start: '09:00', end: '13:00' })
+
+const open = computed(() => appointments.value.filter((a) => a.status === 'booked'))
+const patients = computed(() => {
+  const byId = new Map()
+  for (const a of appointments.value) {
+    const entry = byId.get(a.patient.id) || { ...a.patient, visits: 0 }
+    entry.visits += 1
+    byId.set(a.patient.id, entry)
   }
+  return [...byId.values()].sort((a, b) => a.full_name.localeCompare(b.full_name))
+})
+
+function notify(message, type = 'success') {
+  toast.value = { message, type }
 }
 
-// --- Refs for Update History Modal ---
-const editingAppointment = ref(null)
-const historyForm = ref({
-  diagnosis: '',
-  prescription: '',
-  visit_type: '',
-  test_done: '',
-  medicines: ''
-})
-
-// --- Refs for Edit Profile Modal ---
-const profileForm = ref({
-  name: '',
-  bio: '',
-  specialization_details: '',
-  experience_years: 0,
-  education: ''
-})
-
-
-// --- Helper function for API calls ---
-async function fetchApi(endpoint, options = {}) {
-  isLoading.value = true;
-  const token = localStorage.getItem('token');
+/** Run an API call with the loading overlay; show errors as a toast. */
+async function run(fn) {
+  busy.value = true
   try {
-    const response = await fetch(`http://127.0.0.1:8000${endpoint}`, {
-      ...options,
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`,
-        ...options.headers,
-      },
-    });
-
-    if (response.status === 401) {
-      emit('logout');
-      throw new Error('Unauthorized');
-    }
-    
-    const data = await response.json();
-    if (!response.ok) {
-      throw new Error(data.message || 'API call failed');
-    }
-    return data;
+    return await fn()
   } catch (error) {
-    toast.value = { message: `Error: ${error.message}`, type: 'danger' };
-    throw error; // Propagate error
+    if (error.status !== 401) notify(errorMessage(error), 'danger')
+    throw error
   } finally {
-    isLoading.value = false;
+    busy.value = false
   }
 }
 
-// --- Fetch data when component is loaded ---
-onMounted(() => {
-  getDashboardData();
-});
-
-async function getDashboardData() {
-  try {
-    const data = await fetchApi('/api/doctor/dashboard');
-    upcomingAppointments.value = data.upcomingAppointments;
-    assignedPatients.value = data.assignedPatients;
-    doctorInfo.value = data.doctorInfo; // Store doctor's info
-  } catch (error) {
-    console.error('Failed to load dashboard data:', error.message);
-    // Toast is already shown by fetchApi
-  }
+async function loadAppointments() {
+  const [booked, completed] = await Promise.all([
+    api.get('/appointments', { status: 'booked', per_page: 100 }),
+    api.get('/appointments', { status: 'completed', per_page: 100 }),
+  ])
+  appointments.value = [...booked.items, ...completed.items]
 }
 
-// --- Component Functions ---
-async function openAvailabilityModal() {
-  try {
-    // 1. Fetch the doctor's currently saved availability blocks
-    // *** FIXED: Calling the correct /blocks endpoint ***
-    const savedAvailability = await fetchApi('/api/doctor/availability/blocks');
-    
-    const today = new Date();
-    const slots = [];
-    
-    // 2. Generate the 7-day template
-    for (let i = 0; i < 7; i++) {
-      const day = new Date(today);
-      day.setDate(today.getDate() + i + 1); // Start from tomorrow
-      const dateString = day.toISOString().split('T')[0]; // YYYY-MM-DD
-      
-      // 3. Check if saved data has blocks for this date
-      const morningBlock = savedAvailability.find(b => 
-        b.start_time.startsWith(dateString) && new Date(b.start_time).getUTCHours() === 8
-      );
-      const eveningBlock = savedAvailability.find(b => 
-        b.start_time.startsWith(dateString) && new Date(b.start_time).getUTCHours() === 16
-      );
-
-      // 4. NEW: Check if there are appointments in those periods
-      const morningDisabled = slotHasBookingOnPeriod(dateString, 'morning')
-      const eveningDisabled = slotHasBookingOnPeriod(dateString, 'evening')
-
-      // 5. Create the slot with the toggles pre-set
-      slots.push({
-        date: dateString,
-        dayName: day.toLocaleDateString('en-US', { weekday: 'long' }),
-        morning: !!morningBlock,
-        evening: !!eveningBlock,
-        morningDisabled, // Disable if booked
-        eveningDisabled  // Disable if booked
-      });
-    }
-    
-    // 6. Update the UI
-    availabilitySlots.value = slots;
-    currentView.value = 'setAvailability';
-
-  } catch (error) {
-    console.error("Failed to open availability modal:", error);
-  }
+async function loadBlocks() {
+  blocks.value = await api.get('/doctors/me/availability')
 }
 
-
-async function saveAvailability() {
-  try {
-    // send only date+morning/evening booleans to backend
-    const payloadSlots = availabilitySlots.value.map(s => ({ date: s.date, morning: !!s.morning, evening: !!s.evening }))
-    const data = await fetchApi('/api/doctor/availability', {
-      method: 'POST',
-      body: JSON.stringify({ slots: payloadSlots })
-    });
-    toast.value = { message: data.message, type: 'success' };
-    currentView.value = 'dashboard';
-    getDashboardData(); // Refresh upcoming appointments
-  } catch (error) {
-    // Toast is already shown by fetchApi
-  }
-}
-
-// --- UPDATED: Shows toast alert if slot is disabled ---
-function toggleSlot(slot, period) {
-  // prevent toggling if disabled (booked)
-  if (period === 'morning' && slot.morningDisabled) {
-    toast.value = { message: 'Cannot remove morning availability: slot already has bookings.', type: 'info' }
+async function addBlock() {
+  const { date, start, end } = blockForm.value
+  if (end <= start) {
+    notify('The end time must be after the start time.', 'danger')
     return
   }
-  if (period === 'evening' && slot.eveningDisabled) {
-    toast.value = { message: 'Cannot remove evening availability: slot already has bookings.', type: 'info' }
-    return
+  try {
+    await run(() => api.post('/doctors/me/availability', { starts_at: localToIso(date, start), ends_at: localToIso(date, end) }))
+    notify('Availability added.')
+    await loadBlocks()
+  } catch {
+    /* toast shown */
   }
-  // This will toggle the value
-  slot[period] = !slot[period]
 }
 
-async function viewHistory(patientId, patientName) {
+async function removeBlock(block) {
+  if (!confirm(`Remove availability on ${formatDate(block.starts_at)}, ${formatTime(block.starts_at)} – ${formatTime(block.ends_at)}?`)) return
   try {
-    const history = await fetchApi(`/api/patients/${patientId}/history`);
-    if (history.length === 0) {
-      toast.value = { message: `No history found for ${patientName}.`, type: 'success' };
-    } else {
-      toast.value = { message: `Found ${history.length} records for ${patientName}. Check console.`, type: 'success' };
-      console.log(`History for ${patientName}:`, history);
+    await run(() => api.delete(`/doctors/me/availability/${block.id}`))
+    notify('Availability removed.')
+    await loadBlocks()
+  } catch {
+    /* toast shown */
+  }
+}
+
+function addItem() {
+  recordForm.value.items.push({ medicine: '', dosage: '', frequency: '', duration_days: null, instructions: '' })
+}
+
+async function openRecord(appt) {
+  editing.value = appt
+  recordForm.value = { diagnosis: '', treatment_notes: '', items: [] }
+  if (appt.has_record) {
+    try {
+      const record = await run(() => api.get(`/appointments/${appt.id}/record`))
+      recordForm.value = {
+        diagnosis: record.diagnosis,
+        treatment_notes: record.treatment_notes || '',
+        items: record.prescription_items.map((item) => Object.fromEntries(ITEM_FIELDS.map((f) => [f, item[f] ?? '']))),
+      }
+    } catch {
+      return
     }
-  } catch (error) {
-    // Toast is already shown by fetchApi
   }
+  modal.value = 'record'
 }
 
-function openHistoryModal(appointment) {
-  editingAppointment.value = appointment;
-  
-  // *** THIS IS THE FIX ***
-  // Populate form with the correctly parsed data
-  historyForm.value.diagnosis = appointment.diagnosis || '';
-  historyForm.value.prescription = appointment.prescription || ''; // This is now the text field
-  historyForm.value.visit_type = appointment.visit_type || ''; 
-  historyForm.value.test_done = appointment.test_done || '';
-  historyForm.value.medicines = (appointment.medicines || []).join('\n'); // This is now the array
-
-  currentView.value = 'updateHistory';
-}
-
-function closeHistoryModal() {
-  currentView.value = 'dashboard';
-  editingAppointment.value = null;
-  historyForm.value = { diagnosis: '', prescription: '', visit_type: '', test_done: '', medicines: '' };
-}
-
-async function submitHistoryUpdate() {
-  if (!editingAppointment.value) return;
-
+async function saveRecord() {
+  const f = recordForm.value
+  const body = {
+    diagnosis: f.diagnosis.trim(),
+    treatment_notes: f.treatment_notes.trim() || null,
+    prescription_items: f.items.map((item) => ({
+      medicine: item.medicine.trim(),
+      dosage: item.dosage?.trim() || null,
+      frequency: item.frequency?.trim() || null,
+      duration_days: item.duration_days || null,
+      instructions: item.instructions?.trim() || null,
+    })),
+  }
   try {
-    // We send all fields, including the new ones
-    const payload = {
-      diagnosis: historyForm.value.diagnosis,
-      prescription: historyForm.value.prescription,
-      treatment_notes: historyForm.value.prescription, // Use prescription as notes
-      visit_type: historyForm.value.visit_type,
-      test_done: historyForm.value.test_done,
-      medicines: historyForm.value.medicines.split('\n').filter(m => m.trim() !== '')
-    };
-
-    const data = await fetchApi(`/api/appointments/${editingAppointment.value.id}/history`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    });
-    
-    toast.value = { message: data.message, type: 'success' };
-    closeHistoryModal(); // Close modal and clear form
-    getDashboardData(); // Refresh data
-    
-  } catch (error) {
-    // Toast is already shown by fetchApi
+    await run(() => api.put(`/appointments/${editing.value.id}/record`, body))
+    notify('Record saved.')
+    modal.value = null
+    await loadAppointments()
+  } catch {
+    /* toast shown; keep the modal open */
   }
 }
 
-// --- Profile Modal Functions ---
-function openProfileModal() {
-  // Load current profile data from doctorInfo into the form
-  profileForm.value = {
-    name: doctorInfo.value.name || user.name,
-    bio: doctorInfo.value.bio || '',
-    specialization_details: doctorInfo.value.specialization_details || '',
-    experience_years: doctorInfo.value.experience_years || 0,
-    education: doctorInfo.value.education || ''
-  };
-  currentView.value = 'editProfile';
+async function complete(appt) {
+  if (!confirm(`Mark the visit of ${appt.patient.full_name} as completed? The record can no longer be edited afterwards.`)) return
+  try {
+    await run(() => api.post(`/appointments/${appt.id}/complete`))
+    notify('Appointment completed.')
+    await loadAppointments()
+  } catch {
+    /* toast shown */
+  }
+}
+
+async function loadHistory(targetPage = 1) {
+  history.value = await run(() =>
+    api.get(`/patients/${historyPatient.value.id}/history`, { page: targetPage, per_page: history.value.per_page }),
+  )
+}
+
+async function openHistory(patient) {
+  historyPatient.value = patient
+  try {
+    await loadHistory(1)
+    modal.value = 'history'
+  } catch {
+    /* toast shown */
+  }
+}
+
+async function openProfile() {
+  try {
+    const me = await run(() => api.get('/auth/me'))
+    const d = me.doctor
+    profileForm.value = {
+      full_name: me.full_name,
+      specialization: d.specialization || '',
+      experience_years: d.experience_years,
+      education: d.education || '',
+      bio: d.bio || '',
+      slot_minutes: d.slot_minutes,
+    }
+    modal.value = 'profile'
+  } catch {
+    /* toast shown */
+  }
 }
 
 async function saveProfile() {
+  const f = profileForm.value
   try {
-    const data = await fetchApi('/api/doctor/profile', {
-      method: 'PUT',
-      body: JSON.stringify(profileForm.value)
-    });
-    
-    toast.value = { message: data.message, type: 'success' };
-    doctorInfo.value = data.doctorInfo; // Update local doctorInfo with saved data
-    currentView.value = 'dashboard'; // Close modal
-    
-  } catch (error) {
-    // Toast is already shown by fetchApi
+    const doctor = await run(() =>
+      api.patch('/doctors/me', {
+        full_name: f.full_name,
+        specialization: f.specialization || null,
+        experience_years: f.experience_years === '' ? null : f.experience_years,
+        education: f.education || null,
+        bio: f.bio || null,
+        slot_minutes: f.slot_minutes,
+      }),
+    )
+    slotMinutes.value = doctor.slot_minutes
+    emit('update:user', { ...props.user, full_name: doctor.full_name, doctor })
+    notify('Profile updated.')
+    modal.value = null
+  } catch {
+    /* toast shown */
   }
 }
 
-
-async function markComplete(appointmentId) {
-  if (confirm(`Mark appointment #${appointmentId} as complete?`)) {
-    try {
-      const data = await fetchApi(`/api/appointments/${appointmentId}/complete`, {
-        method: 'PUT',
-      });
-      toast.value = { message: data.message, type: 'success' };
-      getDashboardData(); // Refresh list
-    } catch (error) {
-      // Toast is already shown by fetchApi
-    }
-  }
-}
+onMounted(() => run(() => Promise.all([loadAppointments(), loadBlocks()])).catch(() => {}))
 </script>
 
 <style scoped>
-/* Copied all styles from AdminDashboard.vue for UI consistency */
-.hero-bg-admin {
-  background: linear-gradient(90deg, rgba(142, 197, 252, 0.95) 0%, rgba(224, 195, 252, 0.95) 100%);
-  height: 100vh;
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-}
-
-.top-nav {
-  position: sticky;
-  top: 0;
-  z-index: 1020;
-  background: rgba(255, 255, 255, 0.7);
-  backdrop-filter: blur(10px);
-  padding: 0.75rem 0;
-  flex-shrink: 0; 
-}
-
-.logo-img { height: 40px }
-.nav-title { font-weight: 600; font-size: 1.1rem; color: #333 }
-.nav-center { flex: 0 0 auto; text-align: center; }
-.left-actions { min-width: 2rem }
-.right-actions { min-width: 2rem }
-
-.admin-content { padding-left: 1.5rem; padding-right: 1.5rem }
-
-.admin-main-content {
-  flex: 1;
-  overflow-y: auto;
-  padding-bottom: 2rem;
-}
-
-.user-name { font-weight: 600; color: #444; font-size: 0.95rem }
-.logout-btn { background-color: #dc3545; color: white; border: none; padding: 0.4rem 1rem; border-radius: 8px; font-weight: 600 }
-.logout-btn:hover { background-color: #c82333 }
-
-.stat-card { background: rgba(255,255,252,0.85); border-radius: 1rem; padding: 1.5rem; box-shadow: 0 4px 15px rgba(0,0,0,0.05); display:flex; justify-content:space-between }
-.stat-card-title { font-size: 0.95rem; color:#555; font-weight:600; margin-bottom:0.25rem }
-.stat-card-value { font-size:2.25rem; font-weight:700; color:#111 }
-.stat-card-icon { font-size:2.5rem; opacity:0.5 }
-
-.card { background:#fff; border-radius:1rem; border:none }
-.card-header { background-color: transparent; border-bottom:1px solid #f0f0f0; padding:1.25rem 1.5rem }
-.card-header h5 { font-weight: 700; color: #222; }
-.card-body { padding: 1.5rem; }
-
-.table {
-  border-collapse: separate;
-  border-spacing: 0 0.5rem;
-}
-.table thead th {
-  border: none;
-  color: #777;
-  font-weight: 600;
-  font-size: 0.85rem;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-.table tbody tr {
-  background-color: #fcfcfc;
-}
-.table tbody td {
-  vertical-align: middle;
-  padding: 1rem;
-  font-weight: 500;
-  border-top: 1px solid #f0f0f0;
-  border-bottom: 1px solid #f0f0f0;
-}
-.table tbody tr td:first-child {
-  border-left: 1px solid #f0f0f0;
-  border-top-left-radius: 8px;
-  border-bottom-left-radius: 8px;
-}
-.table tbody tr td:last-child {
-  border-right: 1px solid #f0f0f0;
-  border-top-right-radius: 8px;
-  border-bottom-right-radius: 8px;
-}
-.table-hover tbody tr:hover {
-  background-color: #f5f5f5;
-  box-shadow: 0 2px 5px rgba(0,0,0,0.03);
-}
-
-/* Action Button Styles */
-.btn-sm {
-  font-size: 0.8rem;
-  font-weight: 600;
-  padding: 0.3rem 0.75rem;
-  border-radius: 6px;
-}
-.btn-create { background-color: #198754; color: white; }
-.btn-edit { background-color: #ffc107; color: #333; }
-.btn-delete { background-color: #dc3545; color: white; }
-.btn-view { background-color: #0d6efd; color: white; }
-.btn-view-history { background-color: #0dcaf0; color: white; }
-.btn-lg { font-weight: 600; }
-.btn-primary { font-weight: 600; }
-
-/* UPDATED: Modal & Availability Styles */
-.loading-overlay {
-  position: fixed;
-  inset: 0;
-  background-color: rgba(255, 255, 255, 0.7);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 9999;
-}
-
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  background-color: rgba(0, 0, 0, 0.5);
-  backdrop-filter: blur(5px);
-  display: flex;
-  align-items: center; /* Vertically center */
-  justify-content: center;
-  z-index: 9998;
-  padding: 1rem;
-  overflow-y: auto; 
-}
-
-.modal-content {
-  width: 90%;
-  max-width: 800px; /* Wider modal */
-}
-
-.availability-row {
-  min-height: 70px; /* Give rows some height */
-}
-
-.slot-toggle-btn {
-  font-weight: 600;
-  padding: 0.75rem 0.5rem;
-  font-size: 0.9rem;
-  height: 100%; /* Fill the column height */
-}
-.slot-toggle-btn .badge {
-  font-size: 0.7em;
-  vertical-align: middle;
-}
-
-.date-col {
-  background-color: #f8f9fa !important;
-  border: 1px solid #e9ecef;
-  text-align: center;
-}
-
-/* Responsive adjustment for date column on mobile */
-@media (max-width: 767.98px) {
-  .date-col {
-    text-align: center;
-    padding: 0.5rem !important;
-  }
-  .slot-toggle-btn {
-    padding: 0.75rem 0.25rem;
-  }
-}
-
-/* *** NEW: Styles for History Modal *** */
-.patient-info-header {
-  background-color: #f8f9fa;
-  border: 1px solid #e9ecef;
-  border-radius: 0.5rem;
-  padding: 0.75rem 1.25rem;
-  margin-bottom: 1.5rem;
-  display: flex;
-  justify-content: space-between;
-  font-weight: 600;
-}
-
-.form-label {
-  font-weight: 600;
-  color: #333;
-}
-
-.form-control, .form-select {
-  padding: 0.75rem 1rem;
-  border-radius: 0.5rem;
-  background-color: rgba(248, 249, 250, 0.7);
-  border: 1px solid #e9ecef;
-}
-.form-control:focus, .form-select:focus {
-  background-color: #fff;
-  border-color: #8f7ece;
-  box-shadow: 0 0 0 0.25rem rgba(142, 197, 252, 0.5);
+.pre-line {
+  white-space: pre-line;
 }
 </style>

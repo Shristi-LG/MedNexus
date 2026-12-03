@@ -1,0 +1,71 @@
+# Local stack: `docker compose up --build`, then
+#   API      http://localhost:8000/api/v1/health
+#   Mailpit  http://localhost:8025
+# Settings come from .env (copy .env.example); every value has a development default.
+
+x-app-env: &app-env
+  APP_ENV: ${APP_ENV:-development}
+  SECRET_KEY: ${SECRET_KEY:-}
+  JWT_SECRET_KEY: ${JWT_SECRET_KEY:-}
+  DATABASE_URL: postgresql+psycopg://mednexus:mednexus@db:5432/mednexus
+  REDIS_URL: redis://redis:6379/0
+  MAIL_SERVER: mailpit
+  MAIL_PORT: "1025"
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+  FIRST_ADMIN_EMAIL: ${FIRST_ADMIN_EMAIL:-}
+  FIRST_ADMIN_PASSWORD: ${FIRST_ADMIN_PASSWORD:-}
+  FIRST_ADMIN_NAME: ${FIRST_ADMIN_NAME:-}
+
+services:
+  api:
+    build: ./backend
+    environment:
+      <<: *app-env
+      SEED_DEMO: ${SEED_DEMO:-0}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    restart: unless-stopped
+
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d mednexus"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit
+    ports:
+      - "8025:8025"  # inbox UI; SMTP on 1025 stays inside the network
+    restart: unless-stopped
+
+volumes:
+  pgdata:
